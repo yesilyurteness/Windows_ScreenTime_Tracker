@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.0 — project skeleton. Tracking is not implemented yet.**
+**Status: v0.1 — MVP. Foreground app and active/idle/passive tracking with SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
 
 ## Overview
 
@@ -33,7 +33,9 @@ flowchart LR
 
 - **Application tracking:** Once per second, the tracker finds the foreground window, gets its process ID and looks up the process name. For Microsoft Store (UWP) applications, it looks inside the shared frame window to find the real process.
 - **Active/idle detection:** `GetLastInputInfo` returns the time of the last keyboard or mouse input, not its content. After 60 seconds without input the state becomes idle, and the active interval is closed at the moment of the last input. Idle time never counts as active application use.
-- **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts. Periodic checkpoints limit data loss after a crash.
+- **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts.
+- **Storage and checkpoints:** Every interval is written to SQLite as soon as it starts, with the status `open`. Its end time is updated every 60 seconds, and the final values are written when it closes (`closed`). Times are stored in UTC.
+- **After a crash:** At the next start, intervals that are still `open` are marked `estimated`. They keep the end time of their last checkpoint, because the real end is unknown. If the database cannot be written, the tracker logs the error and stops instead of running without recording.
 - **Gaps:** If two checks are more than 5 seconds apart (or three check intervals, if that is longer), the time between them was not measured. The open interval is closed at the last successful check and the gap is recorded as passive (sleep, hibernation or a suspended tracker — not yet distinguished). Passive time never counts as active or idle.
 - **Session and system events:** Logon, logoff, lock, unlock, sleep, wake and shutdown are recorded with their source and timestamp.
 - **Autostart:** A per-user Task Scheduler task starts the tracker at logon. The dashboard does not start automatically.
@@ -78,7 +80,7 @@ Local storage is not encrypted. Other software running under your Windows accoun
 - Package structure, dependencies and virtual environment setup
 - Validated configuration and file logging
 
-### v0.1 — MVP (🔲 planned)
+### v0.1 — MVP (✅ done)
 
 - Foreground application and active/idle tracking
 - Interval recording in SQLite
@@ -158,7 +160,50 @@ If `py` is not available, use `python -m venv .venv`.
 .venv\Scripts\python run.py
 ```
 
-This tracks the foreground application until you press Ctrl+C. Each closed interval is written to the console and the log file as one line: process name, state (active, idle or passive), local start and end time, and duration. Passive lines show `-` instead of a process name. Intervals are not stored in a database yet.
+This tracks the foreground application and stores the intervals in the database until you press Ctrl+C. Run only one tracker at a time.
+
+To see each interval on the console when it closes:
+
+```powershell
+.venv\Scripts\python run.py --verbose
+```
+
+Each line shows the process name, state (active, idle or passive), local start and end time, and duration. Passive lines show `-` instead of a process name. These lines are not written to the log file.
+
+**Daily summary**
+
+```powershell
+.venv\Scripts\python run.py --summary
+.venv\Scripts\python run.py --summary --date 2026-01-05
+```
+
+Without `--date`, the summary covers today. It works whether or not the tracker is running. Example with made-up values:
+
+```text
+Summary for 2026-01-05
+
+Active   3 h 5 min
+Idle     41 min
+Passive  1 h 5 min
+
+Active time by application
+Code.exe    2 h 1 min
+chrome.exe  58 min
+System      5 min
+Other       1 min
+
+1 interval(s) estimated after an unexpected stop
+```
+
+- Days start at local midnight. An interval that crosses midnight is split between the two days.
+- The application table contains active time only, never idle or passive time.
+- "System" combines Windows shell processes, such as the lock screen, Start menu and search, with applications that could not be identified.
+- "Other" combines applications with less than one minute of active time that day.
+- The "System" and "Other" rows appear only when they reach one minute. Below that they are hidden, but their time still counts in the Active total.
+- Because of hidden rows and rounding to whole minutes, the rows may not add up exactly to the Active total.
+- A note appears when the day contains estimated intervals, or an open interval that is counted up to its last checkpoint.
+
+**Probe**
 
 To check the raw measurements, print the foreground process name and the idle time every second:
 
@@ -183,13 +228,22 @@ Settings are in `config.yaml`. All of them are required.
 | --- | --- | --- |
 | `tracker.poll_interval_seconds` | `1` | Time between checks |
 | `tracker.idle_threshold_seconds` | `60` | Time without input before the state becomes idle |
+| `tracker.checkpoint_interval_seconds` | `60` | Time between updates of the open interval in the database |
 | `dashboard.host` | `127.0.0.1` | Dashboard address, loopback only |
 | `paths.data_dir` | `%LOCALAPPDATA%\ScreenTimeTracker\data` | Database folder |
 | `paths.log_dir` | `%LOCALAPPDATA%\ScreenTimeTracker\logs` | Log folder |
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. The log file rotates at about 1 MB and three old files are kept. To delete everything stored in the default location:
+Data and logs are kept outside the project folder. Usage intervals are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The log file rotates at about 1 MB and three old files are kept.
+
+Stop the tracker before deleting anything. To delete only the recorded usage:
+
+```powershell
+Remove-Item "$env:LOCALAPPDATA\ScreenTimeTracker\data\screen_time.db*"
+```
+
+To delete everything stored in the default location, including logs:
 
 ```powershell
 Remove-Item -Recurse "$env:LOCALAPPDATA\ScreenTimeTracker"
@@ -197,10 +251,14 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\ScreenTimeTracker"
 
 ## Known limitations
 
-These follow from the design and will apply once tracking is available.
+These follow from the design of the current version.
 
 - Idle detection relies on keyboard and mouse input. Reading or watching a video without input for 60 seconds counts as idle, while shorter pauses count as active.
 - Microsoft Store (UWP) applications that are suspended or minimized may appear as `ApplicationFrameHost.exe` instead of their own name.
+- After a crash, the time since the last checkpoint is lost (up to about a minute, or two if the state had just become idle). An estimated active interval can include up to 60 seconds without input, because idle time is only recognized after the threshold.
+- An interval that is stopped unexpectedly before its first checkpoint can remain as an estimated interval of 0 seconds.
+- There is no protection against running two trackers yet. The second one marks the open interval of the first as estimated, and the first one then stops with an error.
+- If the system clock is set back while the tracker is not running, new intervals can overlap older ones.
 - Application usage cannot be reconstructed for periods when the tracker was not running.
 - Windows may not report every event during a crash or power loss. Uncertain end times will be marked as such, not shown as exact.
 - A user session start is not the same as the computer being switched on. Boot history is not inferred from it.

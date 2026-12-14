@@ -11,7 +11,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def settings(tmp_path):
     return {
-        "tracker": {"poll_interval_seconds": 1, "idle_threshold_seconds": 60},
+        "tracker": {
+            "poll_interval_seconds": 1,
+            "idle_threshold_seconds": 60,
+            "checkpoint_interval_seconds": 30,
+        },
         "dashboard": {"host": "127.0.0.1"},
         "paths": {"data_dir": str(tmp_path / "data"), "log_dir": str(tmp_path / "logs")},
     }
@@ -31,6 +35,7 @@ def test_valid_config(settings, load, tmp_path):
     assert load(settings) == Config(
         poll_interval_seconds=1,
         idle_threshold_seconds=60,
+        checkpoint_interval_seconds=30,
         dashboard_host="127.0.0.1",
         data_dir=tmp_path / "data",
         log_dir=tmp_path / "logs",
@@ -42,6 +47,7 @@ def test_valid_config(settings, load, tmp_path):
     [
         ("tracker", "poll_interval_seconds"),
         ("tracker", "idle_threshold_seconds"),
+        ("tracker", "checkpoint_interval_seconds"),
         ("dashboard", "host"),
         ("paths", "data_dir"),
         ("paths", "log_dir"),
@@ -74,6 +80,8 @@ def test_environment_variables_are_expanded(settings, load, monkeypatch, tmp_pat
         ("tracker", "poll_interval_seconds", float("inf")),
         ("tracker", "poll_interval_seconds", float("nan")),
         ("tracker", "idle_threshold_seconds", "60"),
+        ("tracker", "checkpoint_interval_seconds", 0),
+        ("tracker", "checkpoint_interval_seconds", "60"),
         ("dashboard", "host", "0.0.0.0"),
         ("dashboard", "host", ["127.0.0.1"]),
         ("paths", "data_dir", "data"),
@@ -105,6 +113,7 @@ def test_shipped_config_keeps_data_outside_the_project():
     config = load_config(PROJECT_ROOT / "config.yaml")
     assert config.poll_interval_seconds == 1
     assert config.idle_threshold_seconds == 60
+    assert config.checkpoint_interval_seconds == 60
     assert config.dashboard_host == "127.0.0.1"
     for directory in (config.data_dir, config.log_dir):
         assert not directory.is_relative_to(PROJECT_ROOT)

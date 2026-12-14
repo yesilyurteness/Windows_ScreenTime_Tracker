@@ -234,3 +234,21 @@ def test_close_after_gap_adds_passive_interval(clock):
 
 def test_duration():
     assert interval(CHROME, "active", 10, 12.5).duration_seconds == 2.5
+
+
+def test_open_interval_ends_at_the_last_sample(clock):
+    assert clock.tracker.open_interval is None
+    clock.run(range(0, 8))
+    assert clock.tracker.open_interval == Interval(CHROME, "active", at(0), at(7), "open")
+    clock.close(9)
+    assert clock.tracker.open_interval is None
+
+
+def test_open_interval_is_read_only(clock):
+    with pytest.raises(AttributeError):
+        clock.tracker.open_interval = None
+
+
+def test_returned_intervals_are_closed(clock):
+    clock.run(range(0, 5))
+    assert [item.status for item in clock.close(100)] == ["closed", "closed"]

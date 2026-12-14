@@ -1,6 +1,7 @@
 tracker:
   poll_interval_seconds: 1
   idle_threshold_seconds: 60
+  checkpoint_interval_seconds: 60
 
 dashboard:
   # Only loopback addresses are accepted (127.0.0.1 or localhost).

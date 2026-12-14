@@ -1,11 +1,14 @@
-"""Tracking loop: samples Windows and reports closed intervals."""
+"""Tracking loop: samples Windows and stores intervals in the database."""
 
 import logging
 import time
 
+from app.database import repository
+from app.database.connection import DATABASE_ERRORS, database_error_text, open_database
 from app.tracker.foreground import get_foreground_process_name
 from app.tracker.idle_detector import get_idle_seconds
 from app.tracker.intervals import Interval, IntervalTracker
+from app.tracker.recorder import IntervalRecorder
 from app.utils.config import Config
 from app.utils.time_utils import utc_now
 
@@ -15,26 +18,54 @@ logger = logging.getLogger(__name__)
 
 
 def run_tracker(config: Config) -> int:
-    """Track until Ctrl+C or an unexpected error. Returns the process exit code."""
+    """Track until Ctrl+C or an unexpected error. Returns the process exit code.
+
+    A failed database write also stops the tracker. Running on without storing anything
+    would look like tracking while the data is lost.
+    """
+    try:
+        database = open_database(config.data_dir)
+        with database.begin() as connection:
+            estimated = repository.reconcile_open_intervals(connection)
+    except DATABASE_ERRORS as error:
+        logger.error("Cannot open the database: %s", database_error_text(error))
+        return 1
+    if estimated:
+        logger.warning(
+            "%d open interval(s) from an unexpected stop marked as estimated", estimated
+        )
+
     tracker = IntervalTracker(config.poll_interval_seconds, config.idle_threshold_seconds)
+    recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
     logger.info("Tracker started, press Ctrl+C to stop")
+    exit_code = 0
     try:
         while True:
+            now_monotonic = time.monotonic()
             closed = tracker.observe(
-                utc_now(), time.monotonic(), get_foreground_process_name(), get_idle_seconds()
+                utc_now(), now_monotonic, get_foreground_process_name(), get_idle_seconds()
             )
-            for interval in closed:
-                logger.info(format_interval(interval))
+            _log_intervals(closed)
+            recorder.record(closed, tracker.open_interval, now_monotonic)
             time.sleep(config.poll_interval_seconds)
     except KeyboardInterrupt:
         logger.info("Tracker stopped by user")
-        return 0
     except Exception:
         logger.exception("Tracker stopped by an unexpected error")
-        return 1
+        exit_code = 1
+
+    try:
+        now_monotonic = time.monotonic()
+        closed = tracker.close(utc_now(), now_monotonic)
+        _log_intervals(closed)
+        # Also writes intervals that a failed write above left behind.
+        recorder.record(closed, None, now_monotonic)
+    except Exception:
+        logger.exception("The last interval(s) could not be saved")
+        exit_code = 1
     finally:
-        for interval in tracker.close(utc_now(), time.monotonic()):
-            logger.info(format_interval(interval))
+        database.dispose()
+    return exit_code
 
 
 def run_probe() -> int:
@@ -49,6 +80,12 @@ def run_probe() -> int:
             time.sleep(PROBE_INTERVAL_SECONDS)
     except KeyboardInterrupt:
         return 0
+
+
+def _log_intervals(intervals: list[Interval]) -> None:
+    """Debug only: the log file must not become a second copy of the usage history."""
+    for interval in intervals:
+        logger.debug(format_interval(interval))
 
 
 def format_interval(interval: Interval) -> str:

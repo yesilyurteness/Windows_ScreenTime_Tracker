@@ -18,6 +18,7 @@ class ConfigError(Exception):
 class Config:
     poll_interval_seconds: float
     idle_threshold_seconds: float
+    checkpoint_interval_seconds: float
     dashboard_host: str
     data_dir: Path
     log_dir: Path
@@ -34,6 +35,9 @@ def load_config(path: Path) -> Config:
     return Config(
         poll_interval_seconds=_positive_number(raw, "tracker", "poll_interval_seconds"),
         idle_threshold_seconds=_positive_number(raw, "tracker", "idle_threshold_seconds"),
+        checkpoint_interval_seconds=_positive_number(
+            raw, "tracker", "checkpoint_interval_seconds"
+        ),
         dashboard_host=_loopback_host(raw, "dashboard", "host"),
         data_dir=_absolute_path(raw, "paths", "data_dir"),
         log_dir=_absolute_path(raw, "paths", "log_dir"),

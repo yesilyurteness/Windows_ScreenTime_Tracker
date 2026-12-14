@@ -9,21 +9,28 @@ IDLE = "idle"
 PASSIVE = "passive"
 UNKNOWN_PROCESS = "unknown"
 
+OPEN = "open"
+CLOSED = "closed"
+ESTIMATED = "estimated"  # The tracker stopped unexpectedly, so the real end is unknown.
+
 GAP_POLL_MULTIPLIER = 3
 MIN_GAP_SECONDS = 5
 
 
 @dataclass(frozen=True)
 class Interval:
-    """A closed interval. The end is always after the start.
+    """A period with one process and one activity type.
 
-    process_name is None only for passive intervals. Passive time is neither active nor idle.
+    Closed intervals end after they start. Open and estimated ones end at the last known
+    time, which can equal the start. process_name is None only for passive intervals.
+    Passive time is neither active nor idle.
     """
 
     process_name: str | None
     activity_type: str
     start_time_utc: datetime
     end_time_utc: datetime
+    status: str = CLOSED
 
     @property
     def duration_seconds(self) -> float:
@@ -58,6 +65,13 @@ class IntervalTracker:
         # Time of the last sample. Only meaningful while an interval is open.
         self._last_utc: datetime | None = None
         self._last_monotonic = 0.0
+
+    @property
+    def open_interval(self) -> Interval | None:
+        """The interval in progress, measured up to the last sample."""
+        if self._open is None:
+            return None
+        return Interval(*self._open, self._last_utc, OPEN)
 
     def observe(
         self,
