@@ -33,9 +33,8 @@ def run_tracker(config: Config) -> int:
         logger.exception("Tracker stopped by an unexpected error")
         return 1
     finally:
-        last = tracker.close(utc_now(), time.monotonic())
-        if last:
-            logger.info(format_interval(last))
+        for interval in tracker.close(utc_now(), time.monotonic()):
+            logger.info(format_interval(interval))
 
 
 def run_probe() -> int:
@@ -53,10 +52,10 @@ def run_probe() -> int:
 
 
 def format_interval(interval: Interval) -> str:
-    """One line with local start and end times."""
+    """One line with local start and end times. Passive intervals have no process."""
     start = interval.start_time_utc.astimezone()
     end = interval.end_time_utc.astimezone()
     return (
-        f"{interval.process_name} | {interval.activity_type} | "
+        f"{interval.process_name or '-'} | {interval.activity_type} | "
         f"{start:%Y-%m-%d %H:%M:%S} - {end:%H:%M:%S} | {interval.duration_seconds:.1f}s"
     )

@@ -1,4 +1,4 @@
-"""Turns periodic samples into active/idle intervals. No Windows or database code."""
+"""Turns periodic samples into active, idle and passive intervals. No Windows or database code."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 ACTIVE = "active"
 IDLE = "idle"
+PASSIVE = "passive"
 UNKNOWN_PROCESS = "unknown"
 
 GAP_POLL_MULTIPLIER = 3
@@ -14,9 +15,12 @@ MIN_GAP_SECONDS = 5
 
 @dataclass(frozen=True)
 class Interval:
-    """A closed interval. The end is always after the start."""
+    """A closed interval. The end is always after the start.
 
-    process_name: str
+    process_name is None only for passive intervals. Passive time is neither active nor idle.
+    """
+
+    process_name: str | None
     activity_type: str
     start_time_utc: datetime
     end_time_utc: datetime
@@ -27,7 +31,7 @@ class Interval:
 
 
 class _OpenInterval(NamedTuple):
-    process_name: str
+    process_name: str | None
     activity_type: str
     start: datetime
 
@@ -37,10 +41,11 @@ class IntervalTracker:
 
     Gaps: if two samples are more than max(3 x poll interval, 5 s) apart on the monotonic
     clock, the computer was most likely asleep or the process suspended. What happened in
-    between is unknown, so the open interval ends at the last sample and the gap is not
-    counted. Three polls tolerate a late sample, and the 5 s floor keeps short system
-    stalls from splitting intervals when the poll interval is small. The limit is a
-    constant because it separates measured from unmeasured time; it is not a preference.
+    between is unknown, so the open interval ends at the last sample and the gap itself
+    becomes a passive interval without a process. Three polls tolerate a late sample, and
+    the 5 s floor keeps short system stalls from splitting intervals when the poll interval
+    is small. The limit is a constant because it separates measured from unmeasured time;
+    it is not a preference.
 
     The wall clock is never followed backwards. If it is set back, time is held at the
     latest value seen until the clock catches up, so intervals cannot overlap.
@@ -63,8 +68,9 @@ class IntervalTracker:
     ) -> list[Interval]:
         """Process one sample and return the intervals it closed.
 
-        Usually zero or one. Two when the idle threshold is reached in the same sample as
-        an application change: the idle time before the change belongs to the old process.
+        Usually zero or one. Two after a gap (the old interval and the passive one), or when
+        the idle threshold is reached in the same sample as an application change: the idle
+        time before the change belongs to the old process.
         """
         process = UNKNOWN_PROCESS if process_name is None else process_name
         activity = IDLE if idle_seconds >= self._idle_threshold else ACTIVE
@@ -72,7 +78,7 @@ class IntervalTracker:
         closed: list[Interval | None] = []
 
         if self._open and self._is_gap(now_monotonic):
-            closed.append(self._close_at(self._last_utc))
+            closed += self._close_gap(now)
 
         if self._open and self._open.activity_type == ACTIVE and activity == IDLE:
             old = self._open
@@ -91,19 +97,25 @@ class IntervalTracker:
         self._last_monotonic = now_monotonic
         return [interval for interval in closed if interval]
 
-    def close(self, now_utc: datetime, now_monotonic: float) -> Interval | None:
+    def close(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
         """End the open interval at shutdown. The gap rule applies here as well."""
         if self._open is None:
-            return None
-        if self._is_gap(now_monotonic):
-            return self._close_at(self._last_utc)
-        return self._close_at(self._not_before_last(now_utc))
+            return []
+        now = self._not_before_last(now_utc)
+        closed = self._close_gap(now) if self._is_gap(now_monotonic) else [self._close_at(now)]
+        return [interval for interval in closed if interval]
 
     def _is_gap(self, now_monotonic: float) -> bool:
         return now_monotonic - self._last_monotonic > self._gap_limit
 
     def _not_before_last(self, now_utc: datetime) -> datetime:
         return now_utc if self._last_utc is None else max(now_utc, self._last_utc)
+
+    def _close_gap(self, now: datetime) -> list[Interval | None]:
+        """End the open interval at the last sample and fill the time until now as passive."""
+        before = self._close_at(self._last_utc)
+        self._open = _OpenInterval(None, PASSIVE, self._last_utc)
+        return [before, self._close_at(now)]
 
     def _close_at(self, end: datetime) -> Interval | None:
         """Clear the open interval. Returns None if it has no duration."""

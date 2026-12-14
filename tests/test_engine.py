@@ -56,6 +56,22 @@ def test_format_interval_uses_local_time():
     )
 
 
+def test_format_interval_without_process():
+    interval = Interval(None, "passive", T0, T0 + timedelta(seconds=90))
+    assert engine.format_interval(interval).startswith("- | passive | ")
+
+
+def test_ctrl_c_after_gap_writes_open_and_passive_interval(script, caplog, monkeypatch):
+    script(["chrome.exe", "chrome.exe"])
+    # The last sleep takes 100 seconds, as if the computer had slept.
+    sleep, durations = engine.time.sleep, iter([1, 100])
+    monkeypatch.setattr(engine.time, "sleep", lambda _: sleep(next(durations)))
+    assert engine.run_tracker(CONFIG) == 0
+    chrome, passive = interval_lines(caplog)
+    assert chrome.startswith("chrome.exe | active") and chrome.endswith("| 1.0s")
+    assert passive.startswith("- | passive") and passive.endswith("| 100.0s")
+
+
 def test_ctrl_c_writes_open_interval_and_returns_zero(script, caplog):
     script(["chrome.exe", "chrome.exe", "Code.exe"])
     assert engine.run_tracker(CONFIG) == 0
