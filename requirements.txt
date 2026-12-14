@@ -1,0 +1,7 @@
+pywin32>=311
+psutil>=7.0
+SQLAlchemy>=2.0.45
+streamlit>=1.51
+plotly>=6.0
+pandas>=2.3.3
+PyYAML>=6.0.3

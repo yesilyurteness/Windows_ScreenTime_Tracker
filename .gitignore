@@ -1,0 +1,16 @@
+# Local-only project files
+CLAUDE.md
+.claude/
+.vscode/
+docs/PROJECT_PLAN.md
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local data and secrets
+*.db
+*.db-journal
+logs/
+.env

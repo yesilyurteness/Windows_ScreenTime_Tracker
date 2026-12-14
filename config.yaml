@@ -1,0 +1,12 @@
+tracker:
+  poll_interval_seconds: 1
+  idle_threshold_seconds: 60
+
+dashboard:
+  # Only loopback addresses are accepted (127.0.0.1 or localhost).
+  host: 127.0.0.1
+
+paths:
+  # Absolute paths. Environment variables such as %LOCALAPPDATA% are expanded.
+  data_dir: '%LOCALAPPDATA%\ScreenTimeTracker\data'
+  log_dir: '%LOCALAPPDATA%\ScreenTimeTracker\logs'
