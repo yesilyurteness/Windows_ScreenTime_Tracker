@@ -34,6 +34,7 @@ flowchart LR
 - **Application tracking:** Once per second, the tracker finds the foreground window, gets its process ID and looks up the process name.
 - **Active/idle detection:** `GetLastInputInfo` returns the time of the last keyboard or mouse input, not its content. After 60 seconds without input the state becomes idle, and the active interval is closed at the moment of the last input. Idle time never counts as active application use.
 - **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts. Periodic checkpoints limit data loss after a crash.
+- **Gaps:** If two checks are more than 5 seconds apart (or three check intervals, if that is longer), the computer was probably asleep. The open interval is closed at the last successful check and the gap is not counted.
 - **Session and system events:** Logon, logoff, lock, unlock, sleep, wake and shutdown are recorded with their source and timestamp.
 - **Autostart:** A per-user Task Scheduler task starts the tracker at logon. The dashboard does not start automatically.
 
@@ -157,7 +158,15 @@ If `py` is not available, use `python -m venv .venv`.
 .venv\Scripts\python run.py
 ```
 
-For now this loads the configuration, logs the main settings and exits.
+This tracks the foreground application until you press Ctrl+C. Each closed interval is written to the console and the log file as one line: process name, active or idle, local start and end time, and duration. Intervals are not stored in a database yet.
+
+To check the raw measurements, print the foreground process name and the idle time every second:
+
+```powershell
+.venv\Scripts\python run.py --probe
+```
+
+The probe records nothing. Stop it with Ctrl+C.
 
 **Test**
 
@@ -191,6 +200,7 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\ScreenTimeTracker"
 These follow from the design and will apply once tracking is available.
 
 - Idle detection relies on keyboard and mouse input. Reading or watching a video without input for 60 seconds counts as idle, while shorter pauses count as active.
+- Microsoft Store (UWP) applications may appear as `ApplicationFrameHost.exe` instead of their own name, so several of them can be counted as one application.
 - Application usage cannot be reconstructed for periods when the tracker was not running.
 - Windows may not report every event during a crash or power loss. Uncertain end times will be marked as such, not shown as exact.
 - A user session start is not the same as the computer being switched on. Boot history is not inferred from it.
