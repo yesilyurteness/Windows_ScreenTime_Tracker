@@ -5,8 +5,9 @@ import time
 
 from app.database import repository
 from app.database.connection import DATABASE_ERRORS, database_error_text, open_database
+from app.tracker.audio import is_process_audible
 from app.tracker.foreground import get_foreground_process_name
-from app.tracker.idle_detector import get_idle_seconds
+from app.tracker.idle_detector import effective_idle_seconds, get_idle_seconds
 from app.tracker.intervals import Interval, IntervalTracker
 from app.tracker.recorder import IntervalRecorder
 from app.utils.config import Config
@@ -38,13 +39,19 @@ def run_tracker(config: Config) -> int:
     tracker = IntervalTracker(config.poll_interval_seconds, config.idle_threshold_seconds)
     recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
     logger.info("Tracker started, press Ctrl+C to stop")
+    last_audible: float | None = None
     exit_code = 0
     try:
         while True:
             now_monotonic = time.monotonic()
-            closed = tracker.observe(
-                utc_now(), now_monotonic, get_foreground_process_name(), get_idle_seconds()
+            process_name = get_foreground_process_name()
+            # Checked every time. Skipping checks would miss the moment the sound ends.
+            if is_process_audible(process_name):
+                last_audible = now_monotonic
+            idle_seconds = effective_idle_seconds(
+                get_idle_seconds(), now_monotonic, last_audible
             )
+            closed = tracker.observe(utc_now(), now_monotonic, process_name, idle_seconds)
             _log_intervals(closed)
             recorder.record(closed, tracker.open_interval, now_monotonic)
             time.sleep(config.poll_interval_seconds)
@@ -72,9 +79,10 @@ def run_probe() -> int:
     """Print raw samples until Ctrl+C, for manual checks. Nothing is written to the log."""
     try:
         while True:
+            process_name = get_foreground_process_name()
             print(
-                f"process_name={get_foreground_process_name()} "
-                f"idle_seconds={get_idle_seconds():.1f}",
+                f"process_name={process_name} idle_seconds={get_idle_seconds():.1f} "
+                f"audible={is_process_audible(process_name)}",
                 flush=True,
             )
             time.sleep(PROBE_INTERVAL_SECONDS)

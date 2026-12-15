@@ -1,5 +1,7 @@
 pywin32>=311
 psutil>=7.0
+pycaw>=20260927
+comtypes>=1.4.8
 SQLAlchemy>=2.0.45
 streamlit>=1.51
 plotly>=6.0

@@ -1,4 +1,4 @@
-"""Time since the last keyboard or mouse input. Input content is never read."""
+"""Time since the last input or playback. Input content is never read."""
 
 import win32api
 
@@ -10,6 +10,15 @@ def idle_seconds_from_ticks(now_tick: int, last_input_tick: int) -> float:
     correct across one wrap.
     """
     return ((now_tick - last_input_tick) & 0xFFFFFFFF) / 1000
+
+
+def effective_idle_seconds(
+    input_idle_seconds: float, now_monotonic: float, last_audible_monotonic: float | None
+) -> float:
+    """Seconds since the last input or the last foreground sound, whichever is later."""
+    if last_audible_monotonic is None:
+        return input_idle_seconds
+    return min(input_idle_seconds, now_monotonic - last_audible_monotonic)
 
 
 def get_idle_seconds() -> float:

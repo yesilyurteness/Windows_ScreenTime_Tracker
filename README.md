@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.1 — MVP. Foreground app and active/idle/passive tracking with SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
+**Status: v0.1.1 — MVP. Foreground app and active/idle/passive tracking with SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
 
 ## Overview
 
@@ -26,13 +26,14 @@ flowchart LR
     TS["Task Scheduler<br/>(at logon)"] --> T["Tracker"]
     FW["Foreground window<br/>→ PID → process name"] --> T
     LI["Last input time<br/>(GetLastInputInfo)"] --> T
+    AU["Audio output level<br/>(Core Audio)"] --> T
     SE["Session and<br/>power events"] --> T
     T --> DB[("SQLite")]
     DB --> D["Streamlit dashboard<br/>(127.0.0.1)"]
 ```
 
 - **Application tracking:** Once per second, the tracker finds the foreground window, gets its process ID and looks up the process name. For Microsoft Store (UWP) applications, it looks inside the shared frame window to find the real process.
-- **Active/idle detection:** `GetLastInputInfo` returns the time of the last keyboard or mouse input, not its content. After 60 seconds without input the state becomes idle, and the active interval is closed at the moment of the last input. Idle time never counts as active application use.
+- **Active/idle detection:** Active means recent keyboard or mouse input, or audio output from the foreground app (even if the system volume is muted). `GetLastInputInfo` returns the time of the last input, not its content. For audio, only the current output level of each application is read, and applications are matched by process name. After 60 seconds without either, the state becomes idle, and the active interval is closed at the moment of the last input or sound, whichever is later. Sound from background applications does not count. Idle time never counts as active application use.
 - **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts.
 - **Storage and checkpoints:** Every interval is written to SQLite as soon as it starts, with the status `open`. Its end time is updated every 60 seconds, and the final values are written when it closes (`closed`). Times are stored in UTC.
 - **After a crash:** At the next start, intervals that are still `open` are marked `estimated`. They keep the end time of their last checkpoint, because the real end is unknown. If the database cannot be written, the tracker logs the error and stops instead of running without recording.
@@ -48,7 +49,9 @@ flowchart LR
 | Time intervals | Screenshots or screen video |
 | Active/idle state | URLs or window titles |
 | Session and system events | File contents |
+| | Audio content or media titles |
 
+- Whether the foreground application plays sound is checked every second, but only the resulting active/idle state is stored.
 - All data stays on your computer. The application sends nothing over the internet.
 - The dashboard is limited to the local machine (`127.0.0.1`).
 - Logs contain no sensitive content.
@@ -63,6 +66,7 @@ Local storage is not encrypted. Other software running under your Windows accoun
 | Python 3.14 | Main language |
 | pywin32 | Windows API, window and system notifications |
 | psutil | Process information |
+| pycaw, comtypes | Audio output level of applications (Windows Core Audio) |
 | ctypes | Direct Windows API calls where needed |
 | SQLite | Local database |
 | SQLAlchemy 2.x | Database models and access |
@@ -85,6 +89,10 @@ Local storage is not encrypted. Other software running under your Windows accoun
 - Foreground application and active/idle tracking
 - Interval recording in SQLite
 - Simple daily summary
+
+### v0.1.1 — Playback counts as active (✅ done)
+
+- Audio output from the foreground application keeps the state active without input
 
 ### v0.2 — Sessions & power events (🔲 planned)
 
@@ -128,7 +136,7 @@ Modules without a working implementation yet are placeholders.
 ```text
 windows-screen-time-tracker/
 ├── app/
-│   ├── tracker/        # Tracking loop, foreground, idle, session and system events
+│   ├── tracker/        # Tracking loop, foreground, idle, audio, session and system events
 │   ├── database/       # Connection, models, repository, migrations
 │   ├── analytics/      # Usage, session and report calculations
 │   ├── dashboard/      # Streamlit components, charts and pages
@@ -205,13 +213,13 @@ Other       1 min
 
 **Probe**
 
-To check the raw measurements, print the foreground process name and the idle time every second:
+To check the raw measurements, print the foreground process name, the time since the last input and whether that application has audio output (`audible`) every second:
 
 ```powershell
 .venv\Scripts\python run.py --probe
 ```
 
-The probe records nothing. Stop it with Ctrl+C.
+`audible` is also `True` while the system volume is muted. The probe records nothing. Stop it with Ctrl+C.
 
 **Test**
 
@@ -227,7 +235,7 @@ Settings are in `config.yaml`. All of them are required.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `tracker.poll_interval_seconds` | `1` | Time between checks |
-| `tracker.idle_threshold_seconds` | `60` | Time without input before the state becomes idle |
+| `tracker.idle_threshold_seconds` | `60` | Time without input or foreground audio before the state becomes idle |
 | `tracker.checkpoint_interval_seconds` | `60` | Time between updates of the open interval in the database |
 | `dashboard.host` | `127.0.0.1` | Dashboard address, loopback only |
 | `paths.data_dir` | `%LOCALAPPDATA%\ScreenTimeTracker\data` | Database folder |
@@ -253,9 +261,13 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\ScreenTimeTracker"
 
 These follow from the design of the current version.
 
-- Idle detection relies on keyboard and mouse input. Reading or watching a video without input for 60 seconds counts as idle, while shorter pauses count as active.
+- Reading without input for 60 seconds counts as idle, while shorter pauses count as active.
+- A video that is muted in its own player (for example with the YouTube mute button) has no audio output, so watching it without input counts as idle. The same applies to more than 60 seconds of complete silence within a video.
+- Audio is matched to the application, not to the visible content. Sound from another tab or window of the foreground application also counts as active, even if nobody is at the computer.
+- A short sound from the foreground application, such as a notification, can split an idle period in two.
+- Applications that play sound through a process with a different name, for example an embedded web view, are not recognized as playing.
 - Microsoft Store (UWP) applications that are suspended or minimized may appear as `ApplicationFrameHost.exe` instead of their own name.
-- After a crash, the time since the last checkpoint is lost (up to about a minute, or two if the state had just become idle). An estimated active interval can include up to 60 seconds without input, because idle time is only recognized after the threshold.
+- After a crash, the time since the last checkpoint is lost (up to about a minute, or two if the state had just become idle). An estimated active interval can include up to 60 seconds without input or sound, because idle time is only recognized after the threshold.
 - An interval that is stopped unexpectedly before its first checkpoint can remain as an estimated interval of 0 seconds.
 - There is no protection against running two trackers yet. The second one marks the open interval of the first as estimated, and the first one then stops with an error.
 - If the system clock is set back while the tracker is not running, new intervals can overlap older ones.

@@ -26,3 +26,16 @@ def test_last_input_is_read_before_the_current_tick(monkeypatch):
     monkeypatch.setattr(idle_detector.win32api, "GetTickCount", fake("now", 3_000))
     assert idle_detector.get_idle_seconds() == 2.0
     assert calls == ["last", "now"]
+
+
+@pytest.mark.parametrize(
+    ("input_idle", "last_audible", "seconds"),
+    [
+        (90, None, 90),  # No sound yet.
+        (90, 1_000, 0),  # Sound right now.
+        (2_400, 970, 30),  # A long video ended 30 seconds ago.
+        (5, 900, 5),  # Input after the sound ended.
+    ],
+)
+def test_effective_idle_seconds(input_idle, last_audible, seconds):
+    assert idle_detector.effective_idle_seconds(input_idle, 1_000, last_audible) == seconds

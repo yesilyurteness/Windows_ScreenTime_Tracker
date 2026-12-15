@@ -28,3 +28,12 @@ def test_debug_lines_reach_only_the_verbose_console(tmp_path, capsys, verbose):
     console = capsys.readouterr().err
     assert "status line" in console
     assert ("usage line" in console) is verbose
+
+
+def test_verbose_hides_debug_lines_of_comtypes(tmp_path, capsys):
+    setup_logging(tmp_path, verbose=True)
+    logging.getLogger("comtypes.client").debug("released pointer")
+    logging.getLogger("app.tracker").debug("closed interval")
+    output = capsys.readouterr().err
+    assert "closed interval" in output
+    assert "released pointer" not in output

@@ -6,7 +6,7 @@ import pytest
 import run
 from app.database import repository
 from app.database.connection import open_database
-from app.tracker import engine
+from app.tracker import audio, engine
 from app.tracker.intervals import Interval
 from app.utils.config import Config
 
@@ -36,10 +36,20 @@ def stored(config):
 
 @pytest.fixture
 def script(monkeypatch, caplog):
-    """Play a list of foreground processes, one per second. An exception ends the script."""
+    """Play a list of foreground processes, one per second. An exception ends the script.
+
+    idle(second) is the time since the last input. audible(process, second) tells whether
+    that process plays sound.
+    """
     caplog.set_level(logging.DEBUG)
 
-    def _script(steps, stop=KeyboardInterrupt, start=0):
+    def _script(
+        steps,
+        stop=KeyboardInterrupt,
+        start=0,
+        idle=lambda second: 0.0,
+        audible=lambda process, second: False,
+    ):
         seconds = start
         steps = iter(steps)
 
@@ -54,7 +64,8 @@ def script(monkeypatch, caplog):
                 raise stop from None
 
         monkeypatch.setattr(engine, "get_foreground_process_name", process_name)
-        monkeypatch.setattr(engine, "get_idle_seconds", lambda: 0.0)
+        monkeypatch.setattr(engine, "get_idle_seconds", lambda: idle(seconds))
+        monkeypatch.setattr(engine, "is_process_audible", lambda name: audible(name, seconds))
         monkeypatch.setattr(engine, "utc_now", lambda: T0 + timedelta(seconds=seconds))
         monkeypatch.setattr(engine.time, "monotonic", lambda: float(seconds))
         monkeypatch.setattr(engine.time, "sleep", sleep)
@@ -199,12 +210,55 @@ def test_unusable_data_folder_is_logged_without_its_path(script, caplog, config)
     assert config.data_dir.parent.name not in caplog.text
 
 
+def test_playback_without_input_stays_active(script, config, stored):
+    script(["chrome.exe"] * 200, idle=float, audible=lambda process, second: True)
+    engine.run_tracker(config)
+    assert stored() == [("chrome.exe", "active", 200, "closed")]
+
+
+def test_idle_starts_when_the_sound_ended(script, config, stored):
+    # The last input was at second 0 and the video ended at second 100.
+    script(["chrome.exe"] * 170, idle=float, audible=lambda process, second: second <= 100)
+    engine.run_tracker(config)
+    assert stored() == [
+        ("chrome.exe", "active", 100, "closed"),
+        ("chrome.exe", "idle", 70, "closed"),
+    ]
+
+
+def test_background_sound_does_not_prevent_idle(script, config, stored):
+    script(
+        ["Code.exe"] * 90,
+        idle=lambda second: max(0.0, second - 10),
+        audible=lambda process, second: process == "Spotify.exe",
+    )
+    engine.run_tracker(config)
+    assert stored() == [
+        ("Code.exe", "active", 10, "closed"),
+        ("Code.exe", "idle", 80, "closed"),
+    ]
+
+
+def test_audio_error_does_not_stop_the_tracker(script, config, stored, monkeypatch):
+    def fail():
+        raise OSError("no audio service")
+
+    script(["chrome.exe"] * 90, idle=lambda second: max(0.0, second - 10))
+    monkeypatch.setattr(engine, "is_process_audible", audio.is_process_audible)
+    monkeypatch.setattr(audio.AudioUtilities, "GetDeviceEnumerator", fail)
+    assert engine.run_tracker(config) == 0
+    assert stored() == [
+        ("chrome.exe", "active", 10, "closed"),
+        ("chrome.exe", "idle", 80, "closed"),
+    ]
+
+
 def test_probe_prints_raw_samples_until_ctrl_c(script, capsys, caplog):
-    script(["chrome.exe", None])
+    script(["chrome.exe", None], audible=lambda process, second: process == "chrome.exe")
     assert engine.run_probe() == 0
     assert capsys.readouterr().out.splitlines() == [
-        "process_name=chrome.exe idle_seconds=0.0",
-        "process_name=None idle_seconds=0.0",
+        "process_name=chrome.exe idle_seconds=0.0 audible=True",
+        "process_name=None idle_seconds=0.0 audible=False",
     ]
     assert caplog.records == []
 

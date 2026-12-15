@@ -31,3 +31,5 @@ def setup_logging(log_dir: Path, verbose: bool = False) -> None:
         handlers=[logging.StreamHandler(), file_handler],
         force=True,  # Replace existing handlers so repeated calls do not duplicate lines.
     )
+    # comtypes writes dozens of debug lines for every audio check.
+    logging.getLogger("comtypes").setLevel(logging.INFO)

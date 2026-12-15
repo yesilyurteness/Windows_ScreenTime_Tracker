@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument(
         "--probe",
         action="store_true",
-        help="print the foreground process and idle time every second, without tracking",
+        help="print foreground process, idle time and audio state every second, without tracking",
     )
     modes.add_argument(
         "--summary", action="store_true", help="print the usage summary of a day and exit"
