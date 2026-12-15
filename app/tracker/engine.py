@@ -6,10 +6,12 @@ import time
 from app.database import repository
 from app.database.connection import DATABASE_ERRORS, database_error_text, open_database
 from app.tracker.audio import is_process_audible
+from app.tracker.event_log import import_events
 from app.tracker.foreground import get_foreground_process_name
 from app.tracker.idle_detector import effective_idle_seconds, get_idle_seconds
 from app.tracker.intervals import Interval, IntervalTracker
 from app.tracker.recorder import IntervalRecorder
+from app.tracker.session_tracker import is_session_locked
 from app.tracker.system_monitor import (
     LOCK,
     MONITOR_FAILED,
@@ -47,6 +49,12 @@ def run_tracker(config: Config) -> int:
             "%d open interval(s) from an unexpected stop marked as estimated", estimated
         )
 
+    try:
+        logger.info("%d new event(s) imported from the Windows event log", import_events(database))
+    except Exception as error:
+        # Only past events are missing, and the next start tries again.
+        logger.error("Windows event log not imported: %s", type(error).__name__)
+
     tracker = IntervalTracker(config.poll_interval_seconds, config.idle_threshold_seconds)
     recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
     logger.info("Tracker started, press Ctrl+C to stop")
@@ -56,6 +64,9 @@ def run_tracker(config: Config) -> int:
     stop: SystemEvent | None = None
     events: list[SystemEvent] = []
     exit_code = 0
+    # After the monitor has started, because only a later unlock ends the locked interval.
+    if is_session_locked():
+        tracker.lock(utc_now(), time.monotonic())
     try:
         while True:
             stop = next((event for event in events if event.is_stop), None)

@@ -26,6 +26,12 @@ RESUME = "resume"
 LOGOFF = "logoff"
 SHUTDOWN = "shutdown"
 CLOSE_REQUEST = "close_request"
+LOGON = "logon"
+# Only from the event log.
+OS_START = "os_start"
+OS_STOP = "os_stop"
+SHUTDOWN_REQUEST = "shutdown_request"
+UNEXPECTED_STOP = "unexpected_stop"
 # Not a Windows event and never stored: no more events will arrive.
 MONITOR_FAILED = "monitor_failed"
 
@@ -33,6 +39,7 @@ WTS = "wts"
 POWER = "power"
 ENDSESSION = "endsession"
 CONSOLE = "console"
+EVENTLOG = "eventlog"
 INTERNAL = "internal"
 
 # Windows ends the process about 5 seconds after a shutdown notification.
@@ -46,7 +53,7 @@ ENDSESSION_LOGOFF = 0x80000000
 _SESSION_EVENTS = {
     1: "console_connect",
     2: "console_disconnect",
-    5: "logon",
+    5: LOGON,
     6: LOGOFF,
     7: LOCK,
     8: UNLOCK,
@@ -80,6 +87,21 @@ class SystemEvent:
     def is_stop(self) -> bool:
         """True if Windows is about to end this process."""
         return self.source in (ENDSESSION, CONSOLE)
+
+
+@dataclass(frozen=True)
+class StoredEvent:
+    """An event from the database, received by the tracker or imported from the event log."""
+
+    event_type: str
+    time_utc: datetime
+    source: str
+    description: str | None = None
+
+    @property
+    def detail(self) -> str | None:
+        """The text after the provider and ID: "Kernel-Power 109: restart" is a restart."""
+        return (self.description or "").partition(": ")[2] or None
 
 
 class SystemMonitor:

@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.2 in progress. Foreground app and active/idle/passive/locked tracking with live lock, sleep and shutdown events, SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
+**Status: v0.2. Foreground app and active/idle/passive/locked tracking, lock, sleep and shutdown events, Windows Event Log import, SQLite storage, and CLI reports for daily usage and sessions. Must be started manually until v0.3 (autostart).**
 
 ## Overview
 
@@ -28,6 +28,7 @@ flowchart LR
     LI["Last input time<br/>(GetLastInputInfo)"] --> T
     AU["Audio output level<br/>(Core Audio)"] --> T
     SE["Session and<br/>power events"] --> T
+    EL["Windows Event Log<br/>(System)"] --> T
     T --> DB[("SQLite")]
     DB --> D["Streamlit dashboard<br/>(127.0.0.1)"]
 ```
@@ -42,6 +43,10 @@ flowchart LR
 - **Locked:** Locking closes the open interval at once and starts a locked interval without a process name. Foreground application, input and sound are ignored until the unlock. Locked time never counts as active, idle or passive.
 - **Sleep:** The open interval ends when Windows announces sleep, and the time until waking is passive. If the computer was locked before, it is locked again after waking until you unlock it.
 - **Shutdown and logoff:** When Windows ends the session or the console window is closed, the open interval is saved as `closed` and the tracker exits by itself.
+- **Start in a locked session:** If the computer is already locked when the tracker starts, it starts with a locked interval. If Windows does not report the lock state, the tracker waits for the next lock event.
+- **Event Log import:** The tracker only sees events while it runs. At each start it therefore imports computer starts and stops, sleep, wake-ups and your sign-ins and sign-outs from the Windows System log. It reads the last 30 days, or back to the last imported event if that is older. Events that are already stored are skipped, even if two commands import at the same time. If the import fails, the error is logged and tracking continues.
+- **Computer runs, user sessions and tracking:** These are three different things. A run lasts from a computer start to its stop, a session from sign-in to sign-out, and the tracker can cover all or part of a session. Runs and sessions are calculated from the stored events when a report is printed. They have no table of their own.
+- **Fast Startup:** With Fast Startup, "Shut down" signs you out and hibernates Windows instead of ending it completely. Reports show this as `power off (fast startup)`, not as sleep.
 - **Autostart:** A per-user Task Scheduler task starts the tracker at logon. The dashboard does not start automatically.
 
 ## Privacy by design
@@ -54,6 +59,8 @@ flowchart LR
 | Session and system events | File contents |
 | | Audio content or media titles |
 
+- From the Windows Event Log, only these values are stored: event type, time, record number, provider with its event ID, and a fixed short text such as `restart` or `power off`. User names, account IDs (SIDs), the computer name and process paths in the log are not stored. Your own SID is compared in memory to leave out the sign-ins of other accounts.
+- Only the System log is read, never the Security log.
 - Whether the foreground application plays sound is checked every second, but only the resulting active/idle state is stored.
 - All data stays on your computer. The application sends nothing over the internet.
 - The dashboard is limited to the local machine (`127.0.0.1`).
@@ -97,9 +104,9 @@ Local storage is not encrypted. Other software running under your Windows accoun
 
 - Audio output from the foreground application keeps the state active without input
 
-### v0.2 — Sessions & power events (🚧 in progress)
+### v0.2 — Sessions & power events (✅ done)
 
-- Live lock/unlock, sleep/wake, logoff and shutdown events (✅ done)
+- Live lock/unlock, sleep/wake, logoff and shutdown events
 - User sessions and session report
 - Windows Event Log integration
 - Handling of incomplete records after an unexpected shutdown
@@ -140,7 +147,7 @@ Modules without a working implementation yet are placeholders.
 ```text
 windows-screen-time-tracker/
 ├── app/
-│   ├── tracker/        # Tracking loop, foreground, idle, audio, session and system events
+│   ├── tracker/        # Tracking loop, foreground, idle, audio, system events, Event Log
 │   ├── database/       # Connection, models, repository, migrations
 │   ├── analytics/      # Usage, session and report calculations
 │   ├── dashboard/      # Streamlit components, charts and pages
@@ -217,6 +224,49 @@ Other       1 min
 - Because of hidden rows and rounding to whole minutes, the rows may not add up exactly to the Active total.
 - A note appears when the day contains estimated intervals, or an open interval that is counted up to its last checkpoint.
 
+**Sessions**
+
+```powershell
+.venv\Scripts\python run.py --sessions
+.venv\Scripts\python run.py --sessions --date 2026-01-05
+.venv\Scripts\python run.py --sessions --days 7
+```
+
+Without an option, the report covers today. `--days N` shows the last N days including today (at most 366). The command imports new events first, and it works whether or not the tracker is running. Example with made-up values:
+
+```text
+Sessions for 2026-01-05
+
+Computer on
+2026-01-04 18:30 - 00:20  fast startup, power off (fast startup)
+           09:00 - 12:30  fast startup, restart
+           12:31 - ?      full boot, unexpected shutdown, last sign of activity 15:10
+           15:40 - now    full boot, still running
+
+Signed in
+2026-01-04 18:31 - 00:20
+           09:01 - 12:30
+           12:32 - ?      unexpected shutdown, last sign of activity 15:10
+           15:41 - now
+
+Sleep            1 time(s), 45 min
+Locked           3 time(s), 20 min (only known while the tracker ran)
+Tracker running  5 h 2 min of at least 7 h 45 min signed in (at most 65%)
+
+Tracker stops
+12:29  restart (recorded as close_request)
+```
+
+- `?` means that the time is unknown. After an unexpected shutdown, or if no stop was logged (`unknown end`), the last recorded activity is shown instead, and durations count up to it as "at least".
+- "Tracker running" is the part of your signed-in time that the tracker covered, including sleep.
+- "Tracker stops" lists stops caused by Windows and stops with an estimated end, not Ctrl+C. The reason comes from an Event Log entry between 10 seconds before and 60 seconds after the stop. The stored record is not changed. `unknown` means that nothing matches, for example because only the terminal was closed.
+
+To import the events without a report:
+
+```powershell
+.venv\Scripts\python run.py --import-events
+```
+
 **Probe**
 
 To check the raw measurements, print the foreground process name, the time since the last input and whether that application has audio output (`audible`) every second. System events are printed when they arrive:
@@ -280,10 +330,13 @@ These follow from the design of the current version.
 - There is no protection against running two trackers yet. The second one marks the open interval of the first as estimated, and the first one then stops with an error.
 - If the system clock is set back while the tracker is not running, new intervals can overlap older ones.
 - Application usage cannot be reconstructed for periods when the tracker was not running.
-- Lock, sleep and shutdown events are only received while the tracker runs. Earlier and missed events will be added from the Windows Event Log later in v0.2.
-- If the tracker is started while the session is already locked, it does not know this until the next lock.
+- Locks are only known while the tracker runs. The System log does not contain them.
+- The Event Log has a limited size, and Windows overwrites the oldest entries. Events that were overwritten or cleared before an import are missing.
+- The imported events were checked on one Windows 11 computer with classic sleep (S3) and Fast Startup. Computers with Modern Standby may log sleep differently.
+- Unexpected shutdowns (Kernel-Power 41, EventLog 6008) are handled as documented by Microsoft, but none has occurred on the test computer yet.
+- The type of a full shutdown comes from Kernel-Power 109. The text of User32 1074 is only a fallback and is recognized in English and Turkish.
+- If you sign out and the computer is shut down from the sign-in screen within a minute, a `close_request` is reported as that shutdown.
 - Switching to another Windows user is recorded as an event, but its effect on the intervals has not been verified.
-- A shutdown event does not tell a shutdown from a restart.
-- During a shutdown, restart or logoff, Windows may close the terminal before it notifies the tracker. The event is then stored as `close_request` instead of `shutdown` or `logoff`. The last interval is saved either way.
-- Windows may not report every event during a crash or power loss. Uncertain end times will be marked as such, not shown as exact.
-- A user session start is not the same as the computer being switched on. Boot history is not inferred from it.
+- A live shutdown event does not tell a shutdown from a restart. Only `--sessions` can, with the Event Log.
+- During a shutdown, restart or logoff, Windows may close the terminal before it notifies the tracker. The event is then stored as `close_request` instead of `shutdown` or `logoff`. The last interval is saved either way, and `--sessions` shows the real reason if the Event Log contains it.
+- Windows may not report every event during a crash or power loss. Uncertain end times are marked as such, not shown as exact.

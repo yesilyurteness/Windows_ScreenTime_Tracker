@@ -103,6 +103,8 @@ def script(monkeypatch, caplog):
         monkeypatch.setattr(engine, "utc_now", lambda: T0 + timedelta(seconds=seconds))
         monkeypatch.setattr(engine.time, "monotonic", lambda: float(seconds))
         monkeypatch.setattr(engine, "SystemMonitor", FakeMonitor)
+        monkeypatch.setattr(engine, "is_session_locked", lambda: False)
+        monkeypatch.setattr(engine, "import_events", lambda database: 0)
 
     return _script
 
@@ -368,6 +370,47 @@ def test_real_monitor_that_cannot_start_does_not_stop_the_tracker(
     assert engine.run_tracker(config) == 0
     assert "no longer available" in caplog.text
     assert stored() == [("chrome.exe", "active", 3, "closed")]
+
+
+def test_start_in_a_locked_session(script, config, stored, stored_events, monkeypatch):
+    script(["Code.exe"] * 5, events=[(30.5, "unlock", "wts")])
+    monkeypatch.setattr(engine, "is_session_locked", lambda: True)
+    assert engine.run_tracker(config) == 0
+    assert stored() == [
+        (None, "locked", 30.5, "closed"),
+        ("Code.exe", "active", 5, "closed"),
+    ]
+    assert stored_events() == [("unlock", "wts", 30.5)]
+
+
+def test_unknown_lock_state_at_the_start_changes_nothing(script, config, stored, monkeypatch):
+    script(["LockApp.exe"] * 5)
+    monkeypatch.setattr(engine, "is_session_locked", lambda: None)
+    assert engine.run_tracker(config) == 0
+    assert stored() == [("LockApp.exe", "active", 5, "closed")]
+
+
+def test_events_are_imported_at_the_start(script, config, stored_events, monkeypatch, caplog):
+    def import_one(database):
+        with database.begin() as connection:
+            return int(repository.add_system_event(connection, "logon", T0, "eventlog"))
+
+    script(["chrome.exe"] * 3)
+    monkeypatch.setattr(engine, "import_events", import_one)
+    assert engine.run_tracker(config) == 0
+    assert stored_events() == [("logon", "eventlog", 0)]
+    assert "1 new event(s) imported" in caplog.text
+
+
+def test_failed_import_does_not_stop_the_tracker(script, config, stored, monkeypatch, caplog):
+    def fail(database):
+        raise OSError("secret path")
+
+    script(["chrome.exe"] * 3)
+    monkeypatch.setattr(engine, "import_events", fail)
+    assert engine.run_tracker(config) == 0
+    assert stored() == [("chrome.exe", "active", 3, "closed")]
+    assert "not imported: OSError" in caplog.text and "secret" not in caplog.text
 
 
 def test_events_are_debug_only(script, caplog, config):

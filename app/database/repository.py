@@ -6,11 +6,12 @@ one transaction.
 
 from datetime import datetime
 
-from sqlalchemy import Connection, CursorResult, delete, insert, select, update
+from sqlalchemy import Connection, CursorResult, delete, func, insert, select, update
 from sqlalchemy.dialects import sqlite
 
 from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import CLOSED, ESTIMATED, OPEN, Interval
+from app.tracker.system_monitor import StoredEvent
 
 _columns = usage_intervals.c
 
@@ -58,18 +59,37 @@ def add_system_event(
     time_utc: datetime,
     source: str,
     description: str | None = None,
-) -> None:
-    """Insert a system event. One that is already stored is ignored."""
-    connection.execute(
+    raw_event_id: str | None = None,
+) -> bool:
+    """Insert a system event. Returns False if it is already stored, without an error."""
+    result = connection.execute(
         sqlite.insert(system_events)
         .values(
             event_type=event_type,
             event_time_utc=time_utc,
             source=source,
             description=description,
+            raw_event_id=raw_event_id,
         )
         .on_conflict_do_nothing(index_elements=["event_type", "event_time_utc", "source"])
     )
+    return result.rowcount == 1
+
+
+def latest_event_time(connection: Connection, source: str) -> datetime | None:
+    query = select(func.max(system_events.c.event_time_utc)).where(system_events.c.source == source)
+    return connection.execute(query).scalar_one()
+
+
+def read_system_events(connection: Connection) -> list[StoredEvent]:
+    """Return all events in time order. There are only a few dozen per day."""
+    query = select(
+        system_events.c.event_type,
+        system_events.c.event_time_utc,
+        system_events.c.source,
+        system_events.c.description,
+    ).order_by(system_events.c.event_time_utc)
+    return [StoredEvent(*row) for row in connection.execute(query)]
 
 
 def read_intervals(

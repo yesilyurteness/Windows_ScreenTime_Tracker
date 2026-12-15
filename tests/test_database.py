@@ -9,6 +9,7 @@ from app.database.connection import DB_FILE_NAME, open_database
 from app.database.migrations import SCHEMA_VERSION
 from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import Interval
+from app.tracker.system_monitor import StoredEvent
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 CHROME = "chrome.exe"
@@ -159,8 +160,8 @@ def stored_events(connection):
 
 
 def test_system_event_is_stored_once(connection):
-    for _ in range(2):
-        repository.add_system_event(connection, "lock", at(5), "wts")
+    added = [repository.add_system_event(connection, "lock", at(5), "wts") for _ in range(2)]
+    assert added == [True, False]
     assert stored_events(connection) == [(1, "lock", at(5), "wts", None, None)]
 
 
@@ -170,6 +171,31 @@ def test_system_events_that_differ_are_all_stored(connection):
     repository.add_system_event(connection, "shutdown", at(6), "console")
     repository.add_system_event(connection, "logoff", at(6), "console")
     assert len(stored_events(connection)) == 4
+
+
+def test_read_system_events_in_time_order(connection):
+    repository.add_system_event(connection, "os_stop", at(9), "eventlog", "Provider 1: text", "4")
+    repository.add_system_event(connection, "lock", at(5), "wts")
+    assert repository.read_system_events(connection) == [
+        StoredEvent("lock", at(5), "wts"),
+        StoredEvent("os_stop", at(9), "eventlog", "Provider 1: text"),
+    ]
+    assert stored_events(connection)[0][-1] == "4"
+
+
+def test_latest_event_time_of_a_source(connection):
+    assert repository.latest_event_time(connection, "eventlog") is None
+    for seconds, source in ((7, "eventlog"), (3, "eventlog"), (9, "wts")):
+        repository.add_system_event(connection, "logon", at(seconds), source)
+    assert repository.latest_event_time(connection, "eventlog") == at(7)
+
+
+@pytest.mark.parametrize(
+    ("description", "detail"),
+    [("Kernel-Power 109: restart", "restart"), ("Kernel-General 13", None), (None, None)],
+)
+def test_event_detail(description, detail):
+    assert StoredEvent("os_stop", at(0), "eventlog", description).detail == detail
 
 
 def test_invalid_system_event_is_not_silently_dropped(connection):
