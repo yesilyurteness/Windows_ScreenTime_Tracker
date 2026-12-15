@@ -2,12 +2,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import select
 
 import run
 from app.database import repository
 from app.database.connection import open_database
-from app.tracker import audio, engine
+from app.database.models import system_events
+from app.tracker import audio, engine, system_monitor
 from app.tracker.intervals import Interval
+from app.tracker.system_monitor import SystemEvent, SystemMonitor
 from app.utils.config import Config
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
@@ -35,11 +38,27 @@ def stored(config):
 
 
 @pytest.fixture
+def stored_events(config):
+    def _stored_events():
+        db = open_database(config.data_dir)
+        with db.connect() as connection:
+            found = connection.execute(select(system_events)).all()
+        db.dispose()
+        return [
+            (row.event_type, row.source, (row.event_time_utc - T0).total_seconds())
+            for row in found
+        ]
+
+    return _stored_events
+
+
+@pytest.fixture
 def script(monkeypatch, caplog):
     """Play a list of foreground processes, one per second. An exception ends the script.
 
     idle(second) is the time since the last input. audible(process, second) tells whether
-    that process plays sound.
+    that process plays sound. events are (second, type, source) and interrupt the wait
+    between two samples, as the real monitor does.
     """
     caplog.set_level(logging.DEBUG)
 
@@ -49,13 +68,28 @@ def script(monkeypatch, caplog):
         start=0,
         idle=lambda second: 0.0,
         audible=lambda process, second: False,
+        events=(),
     ):
         seconds = start
         steps = iter(steps)
+        events = list(events)
 
-        def sleep(duration):
-            nonlocal seconds
-            seconds += duration
+        class FakeMonitor:
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+            def wait(self, timeout):
+                nonlocal seconds
+                if events and events[0][0] <= seconds + timeout:
+                    second, event_type, source = events.pop(0)
+                    seconds = second
+                    time_utc = T0 + timedelta(seconds=second)
+                    return [SystemEvent(event_type, time_utc, float(second), source)]
+                seconds += timeout
+                return []
 
         def process_name():
             try:
@@ -68,7 +102,7 @@ def script(monkeypatch, caplog):
         monkeypatch.setattr(engine, "is_process_audible", lambda name: audible(name, seconds))
         monkeypatch.setattr(engine, "utc_now", lambda: T0 + timedelta(seconds=seconds))
         monkeypatch.setattr(engine.time, "monotonic", lambda: float(seconds))
-        monkeypatch.setattr(engine.time, "sleep", sleep)
+        monkeypatch.setattr(engine, "SystemMonitor", FakeMonitor)
 
     return _script
 
@@ -97,9 +131,9 @@ def test_ctrl_c_after_gap_writes_open_and_passive_interval(
     script, caplog, monkeypatch, config, stored
 ):
     script(["chrome.exe", "chrome.exe"])
-    # The last sleep takes 100 seconds, as if the computer had slept.
-    sleep, durations = engine.time.sleep, iter([1, 100])
-    monkeypatch.setattr(engine.time, "sleep", lambda _: sleep(next(durations)))
+    # The last wait takes 100 seconds, as if the computer had slept.
+    wait, durations = engine.SystemMonitor.wait, iter([1, 100])
+    monkeypatch.setattr(engine.SystemMonitor, "wait", lambda self, _: wait(self, next(durations)))
     assert engine.run_tracker(config) == 0
     chrome, passive = interval_lines(caplog)
     assert chrome.startswith("chrome.exe | active") and chrome.endswith("| 1.0s")
@@ -251,6 +285,108 @@ def test_audio_error_does_not_stop_the_tracker(script, config, stored, monkeypat
         ("chrome.exe", "active", 10, "closed"),
         ("chrome.exe", "idle", 80, "closed"),
     ]
+
+
+def test_lock_and_unlock(script, config, stored, stored_events):
+    # Nothing is read from Windows while locked, so the script has no steps for that time.
+    script(
+        ["chrome.exe"] * 10 + ["Code.exe"] * 5,
+        events=[(9.5, "lock", "wts"), (100.5, "unlock", "wts")],
+        audible=lambda process, second: not 9.5 <= second < 100.5 or pytest.fail("read"),
+    )
+    assert engine.run_tracker(config) == 0
+    assert stored() == [
+        ("chrome.exe", "active", 9.5, "closed"),
+        (None, "locked", 91, "closed"),
+        ("Code.exe", "active", 5, "closed"),
+    ]
+    assert stored_events() == [("lock", "wts", 9.5), ("unlock", "wts", 100.5)]
+
+
+@pytest.mark.parametrize("source", ["endsession", "console"])
+def test_shutdown_closes_the_open_interval_and_returns_zero(
+    script, caplog, config, stored, stored_events, source
+):
+    script(["chrome.exe"] * 10, events=[(5.5, "shutdown", source)])
+    assert engine.run_tracker(config) == 0
+    assert stored() == [("chrome.exe", "active", 5.5, "closed")]
+    assert stored_events() == [("shutdown", source, 5.5)]
+    assert "shutdown" in caplog.text
+
+
+def test_shutdown_is_one_transaction(script, config, stored, stored_events, monkeypatch):
+    script(["chrome.exe"] * 10, events=[(5.5, "shutdown", "endsession")])
+
+    def fail(*args):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(repository, "close_interval", fail)
+    assert engine.run_tracker(config) == 1
+    assert stored() == [("chrome.exe", "active", 0, "open")]
+    assert stored_events() == []
+
+
+def test_shutdown_while_locked(script, config, stored):
+    script(["chrome.exe"] * 10, events=[(5, "lock", "wts"), (8, "logoff", "endsession")])
+    assert engine.run_tracker(config) == 0
+    assert stored() == [
+        ("chrome.exe", "active", 5, "closed"),
+        (None, "locked", 3, "closed"),
+    ]
+
+
+def test_tracking_continues_after_the_monitor_failed(script, config, stored, stored_events):
+    # Without this the tracker would stay locked forever, because no unlock can arrive.
+    script(
+        ["chrome.exe"] * 10,
+        events=[(5, "lock", "wts"), (8, "monitor_failed", "internal")],
+    )
+    assert engine.run_tracker(config) == 0
+    assert stored() == [
+        ("chrome.exe", "active", 5, "closed"),
+        (None, "locked", 3, "closed"),
+        ("chrome.exe", "active", 5, "closed"),
+    ]
+    assert stored_events() == [("lock", "wts", 5)]
+
+
+def test_real_monitor_that_cannot_start_does_not_stop_the_tracker(
+    script, caplog, config, stored, monkeypatch
+):
+    def fail(*args):
+        raise OSError("no window")
+
+    script(["chrome.exe"] * 3)
+    fake_wait = engine.SystemMonitor.wait
+
+    class BrokenMonitor(SystemMonitor):
+        def wait(self, timeout):
+            return super().wait(0.01) + fake_wait(self, timeout)
+
+    monkeypatch.setattr(system_monitor.win32gui, "RegisterClass", fail)
+    monkeypatch.setattr(engine, "SystemMonitor", BrokenMonitor)
+    assert engine.run_tracker(config) == 0
+    assert "no longer available" in caplog.text
+    assert stored() == [("chrome.exe", "active", 3, "closed")]
+
+
+def test_events_are_debug_only(script, caplog, config):
+    script(["chrome.exe"] * 10, events=[(5, "lock", "wts"), (6, "unlock", "wts")])
+    engine.run_tracker(config)
+    records = [r for r in caplog.records if r.getMessage().startswith("event | ")]
+    assert [r.levelno for r in records] == [logging.DEBUG] * 2
+    assert records[0].getMessage().startswith("event | lock | wts | 2026-01-05 ")
+
+
+def test_probe_prints_events_and_ends_at_shutdown(script, capsys, config):
+    script(["chrome.exe"] * 10, events=[(0.5, "lock", "wts"), (1, "shutdown", "endsession")])
+    assert engine.run_probe() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(" | ")[:3] for line in lines if line.startswith("event")] == [
+        ["event", "lock", "wts"],
+        ["event", "shutdown", "endsession"],
+    ]
+    assert not config.data_dir.exists()
 
 
 def test_probe_prints_raw_samples_until_ctrl_c(script, capsys, caplog):

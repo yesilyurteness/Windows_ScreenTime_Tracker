@@ -1,4 +1,4 @@
-"""All reads and writes of usage intervals.
+"""All reads and writes of usage intervals and system events.
 
 The functions work on a connection and never commit. The caller decides what belongs in
 one transaction.
@@ -7,8 +7,9 @@ one transaction.
 from datetime import datetime
 
 from sqlalchemy import Connection, CursorResult, delete, insert, select, update
+from sqlalchemy.dialects import sqlite
 
-from app.database.models import usage_intervals
+from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import CLOSED, ESTIMATED, OPEN, Interval
 
 _columns = usage_intervals.c
@@ -49,6 +50,26 @@ def reconcile_open_intervals(connection: Connection) -> int:
     """
     query = update(usage_intervals).where(_columns.status == OPEN).values(status=ESTIMATED)
     return connection.execute(query).rowcount
+
+
+def add_system_event(
+    connection: Connection,
+    event_type: str,
+    time_utc: datetime,
+    source: str,
+    description: str | None = None,
+) -> None:
+    """Insert a system event. One that is already stored is ignored."""
+    connection.execute(
+        sqlite.insert(system_events)
+        .values(
+            event_type=event_type,
+            event_time_utc=time_utc,
+            source=source,
+            description=description,
+        )
+        .on_conflict_do_nothing(index_elements=["event_type", "event_time_utc", "source"])
+    )
 
 
 def read_intervals(

@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Table,
     TypeDecorator,
+    UniqueConstraint,
 )
 
 from app.utils.time_utils import utc_now
@@ -53,8 +54,22 @@ usage_intervals = Table(
     Column("duration_seconds", Float, nullable=False),
     Column("status", String, nullable=False),
     Column("created_at_utc", UtcDateTime, nullable=False, default=utc_now),
-    CheckConstraint("activity_type IN ('active', 'idle', 'passive')"),
+    CheckConstraint("activity_type IN ('active', 'idle', 'passive', 'locked')"),
     CheckConstraint("status IN ('open', 'closed', 'estimated')"),
-    CheckConstraint("process_name IS NOT NULL OR activity_type = 'passive'"),
+    CheckConstraint("process_name IS NOT NULL OR activity_type IN ('passive', 'locked')"),
     CheckConstraint("end_time_utc >= start_time_utc"),
+)
+
+# One notification is one row. The same fact reported by two sources is kept twice.
+# event_type has no check, so that new types do not require rebuilding the table.
+system_events = Table(
+    "system_events",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("event_type", String, nullable=False),
+    Column("event_time_utc", UtcDateTime, nullable=False),
+    Column("source", String, nullable=False),
+    Column("description", String),
+    Column("raw_event_id", String),
+    UniqueConstraint("event_type", "event_time_utc", "source"),
 )

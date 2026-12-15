@@ -24,6 +24,7 @@ def test_empty_day():
         active_seconds=0,
         idle_seconds=0,
         passive_seconds=0,
+        locked_seconds=0,
         applications=[],
         system_seconds=0,
         other_seconds=0,
@@ -42,16 +43,19 @@ def test_applications_are_summed_and_sorted_descending():
     assert summary.active_seconds == 550
 
 
-def test_idle_and_passive_are_not_added_to_active_time():
+def test_idle_passive_and_locked_are_not_added_to_active_time():
     summary = summarize(
         interval(0, 100),
         interval(100, 1000, activity="idle"),
         interval(1100, 5000, None, "passive"),
+        interval(6100, 700, None, "locked"),
     )
     assert summary.applications == [("chrome.exe", 100)]
     assert summary.active_seconds == 100
     assert summary.idle_seconds == 1000
     assert summary.passive_seconds == 5000
+    assert summary.locked_seconds == 700
+    assert summary.system_seconds == summary.other_seconds == 0
 
 
 def test_interval_over_midnight_is_split_between_days():

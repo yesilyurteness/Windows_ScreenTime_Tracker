@@ -32,6 +32,7 @@ def test_format_summary():
         active_seconds=11_100,
         idle_seconds=2460,
         passive_seconds=3900,
+        locked_seconds=720,
         applications=[("Code.exe", 7260), ("chrome.exe", 3480)],
         system_seconds=300,
         other_seconds=60,
@@ -44,6 +45,7 @@ def test_format_summary():
         "Active   3 h 5 min",
         "Idle     41 min",
         "Passive  1 h 5 min",
+        "Locked   12 min",
         "",
         "Active time by application",
         "Code.exe    2 h 1 min",
@@ -63,6 +65,7 @@ def test_format_summary_of_an_empty_day():
         "Active   0 min",
         "Idle     0 min",
         "Passive  0 min",
+        "Locked   0 min",
         "",
         "No active time recorded.",
     ]
@@ -84,7 +87,7 @@ def test_system_and_other_are_listed_from_one_minute(seconds, rows):
         other_seconds=seconds,
     )
     lines = format_summary(DAY, summary).splitlines()
-    assert lines[6:] == ["Active time by application", *rows]
+    assert lines[7:] == ["Active time by application", *rows]
     # Hidden rows still count in the total.
     assert lines[2] == f"Active   {format_duration(600 + 2 * seconds)}"
 
@@ -100,4 +103,4 @@ def test_active_time_without_any_listed_row_is_not_reported_as_missing():
     summary = DaySummary(active_seconds=80, system_seconds=40, other_seconds=40)
     lines = format_summary(DAY, summary).splitlines()
     assert lines[2] == "Active   1 min"
-    assert lines[6:] == ["No application reached one minute of active time."]
+    assert lines[7:] == ["No application reached one minute of active time."]

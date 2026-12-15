@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument(
         "--probe",
         action="store_true",
-        help="print foreground process, idle time and audio state every second, without tracking",
+        help="print foreground process, idle time, audio state and system events, without tracking",
     )
     modes.add_argument(
         "--summary", action="store_true", help="print the usage summary of a day and exit"
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         help="local day for --summary (default: today)",
     )
     parser.add_argument(
-        "--verbose", action="store_true", help="show each closed interval on the console"
+        "--verbose", action="store_true", help="show closed intervals and system events"
     )
     args = parser.parse_args(argv)
     if args.date and not args.summary:

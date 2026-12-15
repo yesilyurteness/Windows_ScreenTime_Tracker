@@ -5,9 +5,10 @@ from sqlalchemy import select
 
 from app.database import repository
 from app.database.connection import open_database
-from app.database.models import usage_intervals
+from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import IntervalTracker
 from app.tracker.recorder import IntervalRecorder
+from app.tracker.system_monitor import SystemEvent
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 CHROME = "chrome.exe"
@@ -35,9 +36,21 @@ class Harness:
         for second in seconds:
             self.sample(second, process, 0 if last_input is None else second - last_input)
 
-    def close(self, second):
+    def close(self, second, events=()):
         closed = self.tracker.close(at(second), 1000.0 + second)
-        self.recorder.record(closed, None, 1000.0 + second)
+        self.recorder.record(closed, None, 1000.0 + second, events)
+
+    def send(self, event_type, second):
+        event = SystemEvent(event_type, at(second), 1000.0 + second, "wts")
+        closed = getattr(self.tracker, event_type)(event.time_utc, event.monotonic)
+        self.recorder.record(closed, self.tracker.open_interval, event.monotonic, [event])
+
+    def events(self):
+        with self.db.connect() as connection:
+            return [
+                (row.event_type, (row.event_time_utc - T0).total_seconds())
+                for row in connection.execute(select(system_events))
+            ]
 
     def rows(self):
         """(process, activity, start, end, status), with times in seconds since T0."""
@@ -161,3 +174,60 @@ def test_row_taken_over_by_another_tracker_is_an_error(harness):
     with pytest.raises(repository.IntervalNotOpenError):
         harness.sample(10, CODE)
     assert harness.rows() == [(CHROME, "active", 0, 0, "estimated")]
+
+
+def test_lock_and_unlock_are_written_with_their_intervals(harness):
+    harness.run(range(0, 10))
+    harness.send("lock", 10)
+    assert harness.rows() == [
+        (CHROME, "active", 0, 10, "closed"),
+        (None, "locked", 10, 10, "open"),
+    ]
+    harness.run(range(11, 71))
+    assert harness.rows()[-1] == (None, "locked", 10, 70, "open")
+    harness.send("unlock", 71)
+    assert harness.rows()[-1] == (None, "locked", 10, 71, "closed")
+    harness.sample(72)
+    harness.close(75)
+    assert harness.rows()[-1] == (CHROME, "active", 71, 75, "closed")
+    assert harness.events() == [("lock", 10), ("unlock", 71)]
+
+
+def test_sleep_while_locked(harness):
+    harness.send("lock", 0)
+    harness.send("suspend", 4)
+    harness.sample(3600)
+    harness.send("resume", 3600.5)
+    harness.close(3604)
+    assert harness.rows() == [
+        (None, "locked", 0, 4, "closed"),
+        (None, "passive", 4, 3600, "closed"),
+        (None, "locked", 3600, 3604, "closed"),
+    ]
+
+
+def test_event_without_interval_change_keeps_the_open_row(harness):
+    harness.run(range(0, 10))
+    harness.send("unlock", 10)
+    assert harness.rows() == [(CHROME, "active", 0, 0, "open")]
+    assert harness.events() == [("unlock", 10)]
+
+
+def test_interval_and_event_are_one_transaction(harness, monkeypatch):
+    harness.run(range(0, 10))
+
+    def fail(*args):
+        raise RuntimeError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "add_system_event", fail)
+        with pytest.raises(RuntimeError):
+            harness.send("lock", 10)
+    assert harness.rows() == [(CHROME, "active", 0, 0, "open")]
+
+    harness.close(12)  # Retries both.
+    assert harness.rows() == [
+        (CHROME, "active", 0, 10, "closed"),
+        (None, "locked", 10, 12, "closed"),
+    ]
+    assert harness.events() == [("lock", 10)]

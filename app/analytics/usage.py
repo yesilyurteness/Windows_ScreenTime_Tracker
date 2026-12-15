@@ -5,7 +5,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.tracker.intervals import ACTIVE, ESTIMATED, IDLE, OPEN, PASSIVE, UNKNOWN_PROCESS, Interval
+from app.tracker.intervals import (
+    ACTIVE,
+    ESTIMATED,
+    IDLE,
+    LOCKED,
+    OPEN,
+    PASSIVE,
+    UNKNOWN_PROCESS,
+    Interval,
+)
 
 # Windows shell processes and undetected applications. Compared without case.
 SYSTEM_PROCESSES = (
@@ -28,6 +37,7 @@ class DaySummary:
     active_seconds: float = 0
     idle_seconds: float = 0
     passive_seconds: float = 0
+    locked_seconds: float = 0
     # (process name, active seconds), longest first. Contains neither system nor other time.
     applications: list[tuple[str, float]] = field(default_factory=list)
     system_seconds: float = 0
@@ -64,6 +74,7 @@ def summarize_day(
         active_seconds=by_activity[ACTIVE],
         idle_seconds=by_activity[IDLE],
         passive_seconds=by_activity[PASSIVE],
+        locked_seconds=by_activity[LOCKED],
         applications=applications,
         system_seconds=system,
         other_seconds=other,

@@ -1,4 +1,4 @@
-"""Turns periodic samples into active, idle and passive intervals. No Windows or database code."""
+"""Turns periodic samples and system events into intervals. No Windows or database code."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -7,6 +7,7 @@ from typing import NamedTuple
 ACTIVE = "active"
 IDLE = "idle"
 PASSIVE = "passive"
+LOCKED = "locked"
 UNKNOWN_PROCESS = "unknown"
 
 OPEN = "open"
@@ -22,8 +23,8 @@ class Interval:
     """A period with one process and one activity type.
 
     Closed intervals end after they start. Open and estimated ones end at the last known
-    time, which can equal the start. process_name is None only for passive intervals.
-    Passive time is neither active nor idle.
+    time, which can equal the start. process_name is None only for passive and locked
+    intervals. Their time is neither active nor idle.
     """
 
     process_name: str | None
@@ -56,19 +57,33 @@ class IntervalTracker:
 
     The wall clock is never followed backwards. If it is set back, time is held at the
     latest value seen until the clock catches up, so intervals cannot overlap.
+
+    Lock: samples do not count until the unlock event. The gap rule still applies.
+
+    Sleep: from the suspend event on, time is passive and samples are ignored, because the
+    computer keeps running for a moment. Sleep ends at the resume event or at the first
+    sample later than the gap limit, whichever comes first. After waking, samples can
+    arrive before the resume event, and the event can be missing altogether. Windows does
+    not repeat the lock event after waking, so the locked state is kept during sleep.
     """
 
     def __init__(self, poll_interval_seconds: float, idle_threshold_seconds: float) -> None:
         self._idle_threshold = idle_threshold_seconds
         self._gap_limit = max(GAP_POLL_MULTIPLIER * poll_interval_seconds, MIN_GAP_SECONDS)
         self._open: _OpenInterval | None = None
-        # Time of the last sample. Only meaningful while an interval is open.
+        self._locked = False
+        self._suspended = False
+        # Time of the last sample or event. During sleep it stays at the suspend event.
         self._last_utc: datetime | None = None
         self._last_monotonic = 0.0
 
     @property
+    def is_locked(self) -> bool:
+        return self._locked
+
+    @property
     def open_interval(self) -> Interval | None:
-        """The interval in progress, measured up to the last sample."""
+        """The interval in progress, measured up to the last sample or event."""
         if self._open is None:
             return None
         return Interval(*self._open, self._last_utc, OPEN)
@@ -84,15 +99,23 @@ class IntervalTracker:
 
         Usually zero or one. Two after a gap (the old interval and the passive one), or when
         the idle threshold is reached in the same sample as an application change: the idle
-        time before the change belongs to the old process.
+        time before the change belongs to the old process. Process and idle time are
+        ignored while locked.
         """
+        is_gap = self._is_gap(now_monotonic)
+        if self._suspended and not is_gap:
+            return []
+        self._suspended = False
         process = UNKNOWN_PROCESS if process_name is None else process_name
         activity = IDLE if idle_seconds >= self._idle_threshold else ACTIVE
         now = self._not_before_last(now_utc)
-        closed: list[Interval | None] = []
+        closed = self._close_gap(now) if is_gap else []
 
-        if self._open and self._is_gap(now_monotonic):
-            closed += self._close_gap(now)
+        if self._locked:
+            if self._open is None:
+                self._open = _OpenInterval(None, LOCKED, now)
+            self._set_last(now, now_monotonic)
+            return _without_empty(closed)
 
         if self._open and self._open.activity_type == ACTIVE and activity == IDLE:
             old = self._open
@@ -105,21 +128,65 @@ class IntervalTracker:
             closed.append(self._close_at(now))
 
         if self._open is None:
-            self._open = _OpenInterval(process, activity, now)
+            # After an unlock or resume event, tracking continues from that event.
+            start = now if closed or self._last_utc is None else self._last_utc
+            self._open = _OpenInterval(process, activity, start)
 
-        self._last_utc = now
-        self._last_monotonic = now_monotonic
-        return [interval for interval in closed if interval]
+        self._set_last(now, now_monotonic)
+        return _without_empty(closed)
+
+    def lock(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
+        if self._locked:
+            return []
+        self._locked = True
+        if self._suspended:
+            return []
+        return self._switch(now_utc, now_monotonic, LOCKED)
+
+    def unlock(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
+        """The next sample decides what follows. Its interval starts at the unlock."""
+        if not self._locked:
+            return []
+        self._locked = False
+        self._suspended = False
+        return self._switch(now_utc, now_monotonic, None)
+
+    def suspend(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
+        if self._suspended:
+            return []
+        self._suspended = True
+        return self._switch(now_utc, now_monotonic, PASSIVE)
+
+    def resume(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
+        if not self._suspended:
+            return []
+        self._suspended = False
+        return self._switch(now_utc, now_monotonic, LOCKED if self._locked else None)
 
     def close(self, now_utc: datetime, now_monotonic: float) -> list[Interval]:
         """End the open interval at shutdown. The gap rule applies here as well."""
-        if self._open is None:
-            return []
+        return self._switch(now_utc, now_monotonic, None)
+
+    def _switch(
+        self, now_utc: datetime, now_monotonic: float, activity: str | None
+    ) -> list[Interval]:
+        """End the open interval now and start one without a process, if one is given."""
         now = self._not_before_last(now_utc)
-        closed = self._close_gap(now) if self._is_gap(now_monotonic) else [self._close_at(now)]
-        return [interval for interval in closed if interval]
+        if self._is_gap(now_monotonic):
+            closed = self._close_gap(now)
+        else:
+            closed = [self._close_at(now)] if self._open else []
+        self._open = _OpenInterval(None, activity, now) if activity else None
+        self._set_last(now, now_monotonic)
+        return _without_empty(closed)
+
+    def _set_last(self, now: datetime, now_monotonic: float) -> None:
+        self._last_utc = now
+        self._last_monotonic = now_monotonic
 
     def _is_gap(self, now_monotonic: float) -> bool:
+        if self._last_utc is None:
+            return False
         return now_monotonic - self._last_monotonic > self._gap_limit
 
     def _not_before_last(self, now_utc: datetime) -> datetime:
@@ -127,7 +194,7 @@ class IntervalTracker:
 
     def _close_gap(self, now: datetime) -> list[Interval | None]:
         """End the open interval at the last sample and fill the time until now as passive."""
-        before = self._close_at(self._last_utc)
+        before = self._close_at(self._last_utc) if self._open else None
         self._open = _OpenInterval(None, PASSIVE, self._last_utc)
         return [before, self._close_at(now)]
 
@@ -136,3 +203,7 @@ class IntervalTracker:
         process_name, activity_type, start = self._open
         self._open = None
         return Interval(process_name, activity_type, start, end) if end > start else None
+
+
+def _without_empty(intervals: list[Interval | None]) -> list[Interval]:
+    return [interval for interval in intervals if interval]

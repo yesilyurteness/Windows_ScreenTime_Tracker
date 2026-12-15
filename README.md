@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.1.1 — MVP. Foreground app and active/idle/passive tracking with SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
+**Status: v0.2 in progress. Foreground app and active/idle/passive/locked tracking with live lock, sleep and shutdown events, SQLite storage and a daily CLI summary. Must be started manually until v0.3 (autostart).**
 
 ## Overview
 
@@ -37,8 +37,11 @@ flowchart LR
 - **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts.
 - **Storage and checkpoints:** Every interval is written to SQLite as soon as it starts, with the status `open`. Its end time is updated every 60 seconds, and the final values are written when it closes (`closed`). Times are stored in UTC.
 - **After a crash:** At the next start, intervals that are still `open` are marked `estimated`. They keep the end time of their last checkpoint, because the real end is unknown. If the database cannot be written, the tracker logs the error and stops instead of running without recording.
-- **Gaps:** If two checks are more than 5 seconds apart (or three check intervals, if that is longer), the time between them was not measured. The open interval is closed at the last successful check and the gap is recorded as passive (sleep, hibernation or a suspended tracker — not yet distinguished). Passive time never counts as active or idle.
-- **Session and system events:** Logon, logoff, lock, unlock, sleep, wake and shutdown are recorded with their source and timestamp.
+- **Gaps:** If two checks are more than 5 seconds apart (or three check intervals, if that is longer), the time between them was not measured. The open interval is closed at the last successful check and the gap is recorded as passive. This is the fallback for sleep without a notification and for a suspended tracker. Passive time never counts as active or idle.
+- **Session and system events:** While the tracker runs, a hidden window receives Windows notifications for lock, unlock, sleep, wake, logoff and shutdown. Each one is stored with its source and the time it was received. If the notifications fail, the tracker logs the error and continues with the gap rule.
+- **Locked:** Locking closes the open interval at once and starts a locked interval without a process name. Foreground application, input and sound are ignored until the unlock. Locked time never counts as active, idle or passive.
+- **Sleep:** The open interval ends when Windows announces sleep, and the time until waking is passive. If the computer was locked before, it is locked again after waking until you unlock it.
+- **Shutdown and logoff:** When Windows ends the session or the console window is closed, the open interval is saved as `closed` and the tracker exits by itself.
 - **Autostart:** A per-user Task Scheduler task starts the tracker at logon. The dashboard does not start automatically.
 
 ## Privacy by design
@@ -47,7 +50,7 @@ flowchart LR
 | --- | --- |
 | Process names | Keystrokes or typed text |
 | Time intervals | Screenshots or screen video |
-| Active/idle state | URLs or window titles |
+| Active/idle/locked state | URLs or window titles |
 | Session and system events | File contents |
 | | Audio content or media titles |
 
@@ -94,9 +97,10 @@ Local storage is not encrypted. Other software running under your Windows accoun
 
 - Audio output from the foreground application keeps the state active without input
 
-### v0.2 — Sessions & power events (🔲 planned)
+### v0.2 — Sessions & power events (🚧 in progress)
 
-- Logon/logoff, lock/unlock and sleep/wake tracking
+- Live lock/unlock, sleep/wake, logoff and shutdown events (✅ done)
+- User sessions and session report
 - Windows Event Log integration
 - Handling of incomplete records after an unexpected shutdown
 
@@ -170,13 +174,13 @@ If `py` is not available, use `python -m venv .venv`.
 
 This tracks the foreground application and stores the intervals in the database until you press Ctrl+C. Run only one tracker at a time.
 
-To see each interval on the console when it closes:
+To see system events and closed intervals on the console:
 
 ```powershell
 .venv\Scripts\python run.py --verbose
 ```
 
-Each line shows the process name, state (active, idle or passive), local start and end time, and duration. Passive lines show `-` instead of a process name. These lines are not written to the log file.
+Each interval line shows the process name, state (active, idle, passive or locked), local start and end time, and duration. Passive and locked lines show `-` instead of a process name. Event lines start with `event` and show the event type, source and local time. These lines are not written to the log file.
 
 **Daily summary**
 
@@ -193,6 +197,7 @@ Summary for 2026-01-05
 Active   3 h 5 min
 Idle     41 min
 Passive  1 h 5 min
+Locked   12 min
 
 Active time by application
 Code.exe    2 h 1 min
@@ -204,8 +209,9 @@ Other       1 min
 ```
 
 - Days start at local midnight. An interval that crosses midnight is split between the two days.
-- The application table contains active time only, never idle or passive time.
-- "System" combines Windows shell processes, such as the lock screen, Start menu and search, with applications that could not be identified.
+- The application table contains active time only, never idle, passive or locked time.
+- "System" combines Windows shell processes, such as the Start menu and search, with applications that could not be identified.
+- Days recorded before v0.2 have no locked time. There, the lock screen counts as the application `LockApp.exe` under "System".
 - "Other" combines applications with less than one minute of active time that day.
 - The "System" and "Other" rows appear only when they reach one minute. Below that they are hidden, but their time still counts in the Active total.
 - Because of hidden rows and rounding to whole minutes, the rows may not add up exactly to the Active total.
@@ -213,7 +219,7 @@ Other       1 min
 
 **Probe**
 
-To check the raw measurements, print the foreground process name, the time since the last input and whether that application has audio output (`audible`) every second:
+To check the raw measurements, print the foreground process name, the time since the last input and whether that application has audio output (`audible`) every second. System events are printed when they arrive:
 
 ```powershell
 .venv\Scripts\python run.py --probe
@@ -243,9 +249,11 @@ Settings are in `config.yaml`. All of them are required.
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. Usage intervals are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The log file rotates at about 1 MB and three old files are kept.
+Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The log file rotates at about 1 MB and three old files are kept.
 
-Stop the tracker before deleting anything. To delete only the recorded usage:
+The first start of v0.2, including `--summary`, updates an existing database to the new format. All records are kept, and a backup named `screen_time.db.v1-<UTC time>.bak` is created next to the database first. The backup is never deleted automatically. v0.1.1 cannot open an updated database. To go back, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`.
+
+Stop the tracker before deleting anything. To delete only the recorded usage, including backups:
 
 ```powershell
 Remove-Item "$env:LOCALAPPDATA\ScreenTimeTracker\data\screen_time.db*"
@@ -272,5 +280,10 @@ These follow from the design of the current version.
 - There is no protection against running two trackers yet. The second one marks the open interval of the first as estimated, and the first one then stops with an error.
 - If the system clock is set back while the tracker is not running, new intervals can overlap older ones.
 - Application usage cannot be reconstructed for periods when the tracker was not running.
+- Lock, sleep and shutdown events are only received while the tracker runs. Earlier and missed events will be added from the Windows Event Log later in v0.2.
+- If the tracker is started while the session is already locked, it does not know this until the next lock.
+- Switching to another Windows user is recorded as an event, but its effect on the intervals has not been verified.
+- A shutdown event does not tell a shutdown from a restart.
+- During a shutdown, restart or logoff, Windows may close the terminal before it notifies the tracker. The event is then stored as `close_request` instead of `shutdown` or `logoff`. The last interval is saved either way.
 - Windows may not report every event during a crash or power loss. Uncertain end times will be marked as such, not shown as exact.
 - A user session start is not the same as the computer being switched on. Boot history is not inferred from it.

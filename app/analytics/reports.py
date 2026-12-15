@@ -20,6 +20,7 @@ def format_summary(day: date, summary: DaySummary) -> str:
             ("Active", summary.active_seconds),
             ("Idle", summary.idle_seconds),
             ("Passive", summary.passive_seconds),
+            ("Locked", summary.locked_seconds),
         ]
     )
     lines.append("")

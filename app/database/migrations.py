@@ -1,25 +1,83 @@
-"""Schema creation and version check."""
+"""Schema creation, version check and migration."""
 
-from sqlalchemy import Engine, text
+import sqlite3
+from contextlib import closing
+
+from sqlalchemy import Connection, Engine, text
 
 from app.database.models import metadata
+from app.utils.time_utils import utc_now
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SchemaError(Exception):
-    """The database was written by a newer version of the application."""
+    """The database is newer than this version of the application or cannot be migrated."""
 
 
 def migrate(engine: Engine) -> None:
-    """Create the schema in a new database. Does not write to an up-to-date one."""
-    with engine.begin() as connection:
-        version = connection.execute(text("PRAGMA user_version")).scalar_one()
-        if version > SCHEMA_VERSION:
-            raise SchemaError(
-                f"Database schema version {version} is newer than supported ({SCHEMA_VERSION})"
-            )
-        if version < SCHEMA_VERSION:
+    """Bring the database to the current schema. Does not write to an up-to-date one."""
+    with engine.connect() as connection:
+        if _read_version(connection) == SCHEMA_VERSION:
+            return
+    with engine.connect() as connection:
+        # Python's sqlite3 starts no transaction for schema changes, so each one would be
+        # committed on its own. The lock also keeps a second process from migrating.
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        version = _read_version(connection)
+        if version == 1:
+            _back_up(engine, version)
+            _migrate_v1(connection)
+        else:
             metadata.create_all(connection)
-            # Set last: an interrupted creation is completed at the next start.
-            connection.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
+        connection.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
+        connection.commit()
+
+
+def _read_version(connection: Connection) -> int:
+    version = connection.execute(text("PRAGMA user_version")).scalar_one()
+    if version > SCHEMA_VERSION:
+        raise SchemaError(
+            f"Database schema version {version} is newer than supported ({SCHEMA_VERSION})"
+        )
+    return version
+
+
+def _back_up(engine: Engine, version: int) -> None:
+    """Copy the database next to itself.
+
+    SQLite's backup also includes committed data that is still in the WAL file, which a
+    copy of the main file would miss.
+    """
+    path = engine.url.database
+    target = f"{path}.v{version}-{utc_now():%Y%m%dT%H%M%S%fZ}.bak"
+    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(target)) as backup:
+        source.backup(backup)
+
+
+def _migrate_v1(connection: Connection) -> None:
+    """Allow locked intervals and add system events.
+
+    SQLite cannot change a check constraint, so the table is created again and filled.
+    """
+    connection.execute(text("ALTER TABLE usage_intervals RENAME TO usage_intervals_v1"))
+    # Index names are unique in the whole database.
+    connection.execute(text("DROP INDEX ix_usage_intervals_end_time_utc"))
+    metadata.create_all(connection)
+    columns = (
+        "id, process_name, activity_type, start_time_utc, end_time_utc, duration_seconds, "
+        "status, created_at_utc"
+    )
+    connection.execute(
+        text(f"INSERT INTO usage_intervals ({columns}) SELECT {columns} FROM usage_intervals_v1")
+    )
+    _check_row_count(
+        connection.execute(text("SELECT count(*) FROM usage_intervals_v1")).scalar_one(),
+        connection.execute(text("SELECT count(*) FROM usage_intervals")).scalar_one(),
+    )
+    connection.execute(text("DROP TABLE usage_intervals_v1"))
+
+
+def _check_row_count(before: int, after: int) -> None:
+    if before != after:
+        raise SchemaError(f"Migration stopped: {before} rows before, {after} rows after")

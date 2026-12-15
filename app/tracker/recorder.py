@@ -1,9 +1,12 @@
-"""Writes the tracker's intervals to the database."""
+"""Writes the tracker's intervals and system events to the database."""
+
+from collections.abc import Iterable
 
 from sqlalchemy import Connection, Engine
 
 from app.database import repository
 from app.tracker.intervals import Interval
+from app.tracker.system_monitor import SystemEvent
 
 
 class IntervalRecorder:
@@ -16,30 +19,50 @@ class IntervalRecorder:
         self._row_id: int | None = None
         self._row: Interval | None = None
         self._last_write = 0.0
-        # Closed intervals that are not committed yet. They survive a failed write.
+        # Closed intervals and events not committed yet. They survive a failed write.
         self._pending: list[Interval] = []
+        self._pending_events: list[SystemEvent] = []
 
     def record(
-        self, closed: list[Interval], open_interval: Interval | None, now_monotonic: float
+        self,
+        closed: list[Interval],
+        open_interval: Interval | None,
+        now_monotonic: float,
+        events: Iterable[SystemEvent] = (),
     ) -> None:
-        """Store the result of one sample. Writes only on a change or a due checkpoint.
+        """Store the result of one sample or of system events, in one transaction.
 
-        If this raises, nothing was written, and the next call writes the missing intervals.
+        Writes only on a change, an event or a due checkpoint. If this raises, nothing was
+        written, and the next call writes what is missing.
         """
         self._pending += closed
+        self._pending_events += events
         if self._pending or not _same_interval(self._row, open_interval):
             with self._engine.begin() as connection:
+                self._write_events(connection)
                 self._finish_open_row(connection)
                 row_id = (
                     repository.open_interval(connection, open_interval) if open_interval else None
                 )
             self._row_id, self._row = row_id, open_interval
-            self._pending = []
+            self._pending, self._pending_events = [], []
             self._last_write = now_monotonic
-        elif open_interval and now_monotonic - self._last_write >= self._checkpoint_interval:
+            return
+
+        if self._pending_events:
+            with self._engine.begin() as connection:
+                self._write_events(connection)
+            self._pending_events = []
+        if open_interval and now_monotonic - self._last_write >= self._checkpoint_interval:
             with self._engine.begin() as connection:
                 repository.checkpoint_interval(connection, self._row_id, open_interval)
             self._last_write = now_monotonic
+
+    def _write_events(self, connection: Connection) -> None:
+        for event in self._pending_events:
+            repository.add_system_event(
+                connection, event.event_type, event.time_utc, event.source, event.description
+            )
 
     def _finish_open_row(self, connection: Connection) -> None:
         """Close the open row and insert the other pending intervals.

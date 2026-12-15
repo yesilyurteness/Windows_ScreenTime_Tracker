@@ -252,3 +252,262 @@ def test_open_interval_is_read_only(clock):
 def test_returned_intervals_are_closed(clock):
     clock.run(range(0, 5))
     assert [item.status for item in clock.close(100)] == ["closed", "closed"]
+
+
+class EventClock(Clock):
+    """Also sends events. Collects everything that closes, to check the whole chain."""
+
+    def __init__(self):
+        super().__init__()
+        self.all = []
+
+    def sample(self, second, process=CHROME, idle=0, wall=None):
+        closed = super().sample(second, process, idle, wall)
+        self.all += closed
+        return closed
+
+    def send(self, event, second):
+        closed = getattr(self.tracker, event)(at(second), 1000.0 + second)
+        self.all += closed
+        return closed
+
+    def finish(self, second):
+        """Close, check the chain and return it as (process, activity, start, end)."""
+        self.all += self.close(second)
+        for item in self.all:
+            assert item.duration_seconds > 0
+        for before, after in zip(self.all, self.all[1:]):
+            assert before.end_time_utc == after.start_time_utc
+        return [
+            (
+                i.process_name,
+                i.activity_type,
+                (i.start_time_utc - T0).total_seconds(),
+                (i.end_time_utc - T0).total_seconds(),
+            )
+            for i in self.all
+        ]
+
+
+@pytest.fixture
+def events():
+    return EventClock()
+
+
+def test_lock_and_unlock(events):
+    events.run(range(0, 10))
+    assert events.send("lock", 9.5) == [interval(CHROME, "active", 0, 9.5)]
+    assert events.tracker.is_locked
+    events.run(range(10, 20))
+    assert events.send("unlock", 19.5) == [interval(None, "locked", 9.5, 19.5)]
+    assert not events.tracker.is_locked
+    events.run(range(20, 25))
+    # Tracking resumes at the unlock, not at the first sample after it.
+    assert events.finish(25) == [
+        (CHROME, "active", 0, 9.5),
+        (None, "locked", 9.5, 19.5),
+        (CHROME, "active", 19.5, 25),
+    ]
+
+
+def test_samples_are_ignored_while_locked(events):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.run(range(11, 50), "LockApp.exe")
+    events.run(range(50, 200), CODE, last_input=5)
+    assert events.tracker.open_interval == Interval(None, "locked", at(10), at(199), "open")
+    assert events.finish(200) == [(CHROME, "active", 0, 10), (None, "locked", 10, 200)]
+
+
+def test_lock_while_idle(events):
+    events.run(range(0, 100), last_input=20)
+    events.send("lock", 100)
+    events.run(range(101, 110))
+    assert events.finish(110) == [
+        (CHROME, "active", 0, 20),
+        (CHROME, "idle", 20, 100),
+        (None, "locked", 100, 110),
+    ]
+
+
+def test_idle_is_not_backdated_before_the_unlock(events):
+    events.run(range(0, 30), last_input=0)
+    events.send("lock", 30)
+    events.run(range(31, 50))
+    events.send("unlock", 50)
+    # Unlocked without input, for example by face recognition. The threshold is reached at 60.
+    events.run(range(51, 70), last_input=0)
+    assert events.finish(70) == [
+        (CHROME, "active", 0, 30),
+        (None, "locked", 30, 50),
+        (CHROME, "idle", 50, 70),
+    ]
+
+
+def test_suspend_and_resume(events):
+    events.run(range(0, 10))
+    assert events.send("suspend", 9.5) == [interval(CHROME, "active", 0, 9.5)]
+    events.sample(10)  # The computer keeps running for about a second.
+    assert events.send("resume", 3600) == [interval(None, "passive", 9.5, 3600)]
+    events.sample(3600.5, CODE)
+    assert events.finish(3603) == [
+        (CHROME, "active", 0, 9.5),
+        (None, "passive", 9.5, 3600),
+        (CODE, "active", 3600, 3603),
+    ]
+
+
+def test_first_sample_can_arrive_before_the_resume_event(events):
+    events.run(range(0, 10))
+    events.send("suspend", 10)
+    events.sample(3600, CODE)
+    assert events.send("resume", 3600.5) == []
+    events.sample(3601, CODE)
+    assert events.finish(3602) == [
+        (CHROME, "active", 0, 10),
+        (None, "passive", 10, 3600),
+        (CODE, "active", 3600, 3602),
+    ]
+
+
+def test_missing_resume_or_cancelled_sleep_does_not_stop_tracking(events):
+    events.run(range(0, 10))
+    events.send("suspend", 10)
+    events.run(range(11, 21))  # Never slept, and no resume event.
+    assert events.finish(21) == [
+        (CHROME, "active", 0, 10),
+        (None, "passive", 10, 16),
+        (CHROME, "active", 16, 21),
+    ]
+
+
+@pytest.mark.parametrize("resume_event", [True, False])
+def test_sleep_while_locked_returns_to_locked(events, resume_event):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.run(range(11, 20))
+    events.send("suspend", 20)
+    events.sample(21)
+    if resume_event:
+        events.send("resume", 3600)
+    events.sample(3600, "LockApp.exe")
+    assert events.tracker.is_locked
+    events.send("unlock", 3604)
+    events.sample(3605)
+    assert events.finish(3606) == [
+        (CHROME, "active", 0, 10),
+        (None, "locked", 10, 20),
+        (None, "passive", 20, 3600),
+        (None, "locked", 3600, 3604),
+        (CHROME, "active", 3604, 3606),
+    ]
+
+
+def test_lock_during_suspend_is_remembered(events):
+    events.run(range(0, 10))
+    events.send("suspend", 10)
+    assert events.send("lock", 10.5) == []
+    events.send("resume", 100)
+    assert events.finish(103) == [
+        (CHROME, "active", 0, 10),
+        (None, "passive", 10, 100),
+        (None, "locked", 100, 103),
+    ]
+
+
+def test_unlock_ends_a_suspend_without_resume_event(events):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.send("suspend", 11)
+    events.send("unlock", 100)
+    events.sample(100.5)
+    assert events.finish(102) == [
+        (CHROME, "active", 0, 10),
+        (None, "locked", 10, 11),
+        (None, "passive", 11, 100),
+        (CHROME, "active", 100, 102),
+    ]
+
+
+def test_gap_while_locked_without_suspend_event(events):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.run(range(11, 21))
+    events.sample(3600)
+    assert events.finish(3603) == [
+        (CHROME, "active", 0, 10),
+        (None, "locked", 10, 20),
+        (None, "passive", 20, 3600),
+        (None, "locked", 3600, 3603),
+    ]
+
+
+@pytest.mark.parametrize("event", ["lock", "suspend"])
+def test_gap_before_an_event(events, event):
+    events.run(range(0, 11))
+    events.send(event, 100)
+    assert events.finish(104) == [
+        (CHROME, "active", 0, 10),
+        *(
+            [(None, "passive", 10, 100), (None, "locked", 100, 104)]
+            if event == "lock"
+            # The gap and the sleep that follows it are separate facts with the same type.
+            else [(None, "passive", 10, 100), (None, "passive", 100, 104)]
+        ),
+    ]
+
+
+def test_gap_between_unlock_and_the_next_sample(events):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.send("unlock", 12)
+    events.sample(100)
+    assert events.finish(104) == [
+        (CHROME, "active", 0, 10),
+        (None, "locked", 10, 12),
+        (None, "passive", 12, 100),
+        (CHROME, "active", 100, 104),
+    ]
+
+
+def test_repeated_events_change_nothing(events):
+    events.run(range(0, 10))
+    assert events.send("unlock", 9) == []
+    assert events.send("resume", 9) == []
+    events.send("lock", 10)
+    assert events.send("lock", 12) == []
+    events.send("suspend", 14)
+    assert events.send("suspend", 15) == []
+    events.send("resume", 100)
+    assert events.send("resume", 101) == []
+    assert events.finish(103) == [
+        (CHROME, "active", 0, 10),
+        (None, "locked", 10, 14),
+        (None, "passive", 14, 100),
+        (None, "locked", 100, 103),
+    ]
+
+
+def test_lock_without_duration_leaves_no_interval(events):
+    events.run(range(0, 10))
+    events.send("lock", 10)
+    events.send("unlock", 10)
+    events.sample(10)
+    assert events.finish(12) == [(CHROME, "active", 0, 10), (CHROME, "active", 10, 12)]
+
+
+def test_event_older_than_the_last_sample_does_not_overlap(events):
+    events.run(range(0, 11))
+    events.send("lock", 9.9)
+    assert events.finish(12) == [(CHROME, "active", 0, 10), (None, "locked", 10, 12)]
+
+
+def test_events_before_the_first_sample(events):
+    events.send("lock", 0)
+    assert events.finish(5) == [(None, "locked", 0, 5)]
+
+
+def test_close_while_suspended(events):
+    events.run(range(0, 10))
+    events.send("suspend", 10)
+    assert events.finish(100) == [(CHROME, "active", 0, 10), (None, "passive", 10, 100)]

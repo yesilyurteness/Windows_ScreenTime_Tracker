@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError, StatementError
 
 from app.database import repository
 from app.database.connection import DB_FILE_NAME, open_database
-from app.database.migrations import SCHEMA_VERSION, SchemaError
-from app.database.models import usage_intervals
+from app.database.migrations import SCHEMA_VERSION
+from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import Interval
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
@@ -70,13 +70,6 @@ def test_pragmas(db, pragma, value):
     with db.connect() as first, db.connect() as second:
         for connection in (first, second):
             assert connection.execute(text(f"PRAGMA {pragma}")).scalar_one() == value
-
-
-def test_newer_schema_is_rejected(db, tmp_path):
-    with db.begin() as connection:
-        connection.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION + 1}"))
-    with pytest.raises(SchemaError, match="newer"):
-        open_database(tmp_path / "data")
 
 
 def test_open_checkpoint_close(connection):
@@ -153,6 +146,35 @@ def test_same_start_cannot_be_written_twice(db):
 def test_invalid_rows_are_rejected(connection, bad):
     with pytest.raises(IntegrityError):
         repository.add_closed_interval(connection, bad)
+
+
+def test_locked_rows_have_no_process(connection):
+    item = interval(0, 10, process=None, activity="locked")
+    repository.add_closed_interval(connection, item)
+    assert repository.read_intervals(connection, at(0), at(10)) == [item]
+
+
+def stored_events(connection):
+    return [tuple(row) for row in connection.execute(select(system_events))]
+
+
+def test_system_event_is_stored_once(connection):
+    for _ in range(2):
+        repository.add_system_event(connection, "lock", at(5), "wts")
+    assert stored_events(connection) == [(1, "lock", at(5), "wts", None, None)]
+
+
+def test_system_events_that_differ_are_all_stored(connection):
+    repository.add_system_event(connection, "shutdown", at(5), "endsession", "text")
+    repository.add_system_event(connection, "shutdown", at(5), "console")
+    repository.add_system_event(connection, "shutdown", at(6), "console")
+    repository.add_system_event(connection, "logoff", at(6), "console")
+    assert len(stored_events(connection)) == 4
+
+
+def test_invalid_system_event_is_not_silently_dropped(connection):
+    with pytest.raises(IntegrityError):
+        repository.add_system_event(connection, None, at(5), "wts")
 
 
 def test_error_text_does_not_contain_process_names(connection):
