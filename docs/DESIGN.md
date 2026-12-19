@@ -21,8 +21,8 @@ locked, asleep/off, no record).
 - Pages: **Screen Time** (Day/Week), **Reports** (7/30/90 days), **System history**.
 - Default page: Screen Time, today.
 - **Language EN/TR** and **light/dark theme**: two controls side by side at the
-  top right of every page. One setting for the whole app; it applies to every
-  page and is remembered between runs.
+  bottom of the menu. One setting for the whole app; it applies to every page
+  and is remembered between runs.
 - Page, date, view (day/week) and range (7/30/90) are reflected in the URL
   (`st.query_params`) so a view can be reopened or bookmarked.
 - The dashboard is **read-only** on the database.
@@ -49,7 +49,7 @@ on numbers that align (tables, axes, stat rows), not on the hero number.
 | border | `#E2E5EA` | `#272C35` |
 | track (control bg, bar track) | `#ECEEF2` | `#232832` |
 | hover | `#EEF0F3` | `#222731` |
-| selected segment / active nav | `#FFFFFF` / `#E7EAEE` | `#E8EBF0` / `#232832` |
+| selected segment / active nav | `#FFFFFF` / `#E7EAEE` | `#E8EBF0` / `#2B313D` |
 | text of the selected segment | `#151A22` | `#151A22` |
 | grid line | `#E7E9ED` | `#272C35` |
 | axis / baseline | `#B9BEC7` | `#4A515D` |
@@ -89,6 +89,35 @@ have a legend and a table view.
 "Blue = active" holds across the app: state strip, weekly chart and the Reports
 trend all use the Active blue.
 
+## Icon
+
+- Hourglass "hourglass-high" from [Tabler Icons](https://tabler.io/icons) (MIT),
+  white on `#3A73C0`, corner radius 22% of the size.
+- `app/dashboard/static/icon.svg`: browser tab and brand in the menu.
+- `app/dashboard/static/screen_time.ico`: desktop shortcut, 16 to 256 px. The
+  small sizes have a larger hourglass with thicker lines. Drawn by
+  `scripts/build_icon.py`; change it together with the SVG.
+
+## Menu
+
+The same on every page, 220px wide, from top to bottom:
+
+1. **Brand**: icon (26px), "Screen Time Tracker" in both languages, below it
+   "Local · Windows". The name stands on the line of the page title.
+2. **Links**: Screen Time, Reports, System history. The active one has a
+   background.
+3. Hairline.
+4. **Tracker state**: running → good-colour dot + "Tracking"; stopped → warning
+   icon + "Stopped". Below it "Last record 23:31". Source: the same check as
+   `--status`.
+5. **Active today**: active time of today and a 6px strip with the same states
+   as "How the day went", without gaps and texts (`aria-hidden`). It always
+   shows today, whatever date the page shows. "–" without a record.
+6. At the bottom: EN|TR, theme button, "v1.0 · local data".
+
+The page header holds only the title and the controls of that page. While the
+menu is closed, the page starts below the button that opens it.
+
 ## Category mapping
 
 A user-editable mapping file (process name → category), case-insensitive.
@@ -102,35 +131,33 @@ always have the same total.
 ## Page: Screen Time
 
 Header row: page title, date navigation (previous / date label / next, next
-disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
+disabled on today), then on the right: Day|Week.
 
-1. **Tracker status pill**: running → filled good-colour dot + "Tracking";
-   stopped → warning icon + "Stopped". Source: the same check as `--status`.
-2. **Stopped banner** (only when stopped): icon, "The tracker is not running",
+1. **Stopped banner** (only when stopped): icon, "The tracker is not running",
    last record time, and the start command.
-3. **Empty state** (no data for the day): clock icon, "Nothing recorded for this
+2. **Empty state** (no data for the day): clock icon, "Nothing recorded for this
    day", one sentence of guidance and the `--status` command. Replaces the
    rest of the page.
-4. **Summary (no card, on the page background)**: label + hero number (56px)
+3. **Summary (no card, on the page background)**: label + hero number (56px)
    on the left; stat row on the right.
    - Day: Idle, Locked, App switches, Tracked % (tracked time ÷ signed-in
      time, both since the first record ever). An app switch is a change of the
      app between consecutive active intervals of a day. System processes and `explorer.exe` are skipped:
      Code → Start menu → Chrome is one switch.
    - Week: Daily average (days with a record, without today), Idle, App switches.
-5. **Day only: "How the day went" state strip** (card): 00–24 h, one block per
+4. **Day only: "How the day went" state strip** (card): 00–24 h, one block per
    state run, placed at its real time, 2px gaps, hour labels 00/06/12/18/24,
    legend with totals per state. "Asleep or off" is passive time plus time in
    which the Event Log proves that the computer was off. Any other gap is
    "No record". Hours still to come stay empty and are not counted.
-6. **Day: "Active time by hour"** (card): stacked bars per hour by category,
+5. **Day: "Active time by hour"** (card): stacked bars per hour by category,
    category legend above, y axis 0/15/30/45/60 min with hairline grid, 2px gap
    between stacked segments, only the top segment rounded.
    **Week: "Active and idle time this week"**: two bars per day (active, idle),
    hairline grid. The y axis ends at the lowest of 2, 4, 6, 8, 10, 12, 16 and
    24 h that fits the longest day. Days without a record have no bar and show
    "–" in the table.
-7. **Categories** and **Most used** (two cards side by side, wrap on narrow
+6. **Categories** and **Most used** (two cards side by side, wrap on narrow
    screens). Titles name the scope ("Categories today" / "Categories this
    week"). Most used is a table: App (name + exe), Category (colour chip +
    name), Active. Below the apps, one row "System" combines the system
@@ -153,7 +180,8 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
 - Date navigation.
 - **Computer states through the day**: the state strip at 56px height with
   legend and totals.
-- Stat tiles: Signed in, Sleep (count + duration), Locked (count + total),
+- Stat tiles: Signed in, Sleep (count + duration), Locked (count + total; a tracker
+  start on a locked screen counts as one),
   Tracked %.
 - **Computer on** table: Period, Started by (full boot / fast startup),
   Ended by (power off / restart / still running).

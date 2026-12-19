@@ -224,6 +224,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install_dashboard_shortcut.ps1
 | --- | --- |
 | Open without the shortcut | `powershell -ExecutionPolicy Bypass -File scripts\start_dashboard.ps1` |
 | Open with messages in the terminal | `.venv\Scripts\python run.py --dashboard` |
+| Create the shortcut again, for example for a new icon | `powershell -ExecutionPolicy Bypass -File scripts\install_dashboard_shortcut.ps1` |
 | Remove the shortcut | `powershell -ExecutionPolicy Bypass -File scripts\uninstall_dashboard_shortcut.ps1` |
 
 The dashboard has three pages:
@@ -346,6 +347,7 @@ Tracker stops
 ```
 
 - `?` means that the time is unknown. After an unexpected shutdown, or if no stop was logged (`unknown end`), the last recorded activity is shown instead, and durations count up to it as "at least".
+- "Locked" counts every lock. If the tracker starts on a locked screen, that counts as one lock too.
 - "Tracker running" is the part of your signed-in time that the tracker covered, including sleep. Time before the first record ever does not count.
 - "Tracker stops" lists stops caused by Windows and stops with an estimated end, not Ctrl+C. The reason comes from an Event Log entry between 10 seconds before and 60 seconds after the stop. The stored record is not changed. `unknown` means that nothing matches, for example because only the terminal was closed.
 

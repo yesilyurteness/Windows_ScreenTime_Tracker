@@ -1,6 +1,8 @@
 import json
 import shutil
+import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from app.utils.autostart import TASK_NAME
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+ICON = SCRIPTS.parent / "app" / "dashboard" / "static" / "screen_time.ico"
 PARAMETERS = {
     "install_autostart.ps1": ["StartNow"],
     "uninstall_autostart.ps1": [],
@@ -85,9 +88,26 @@ def test_missing_venv_is_explained(tmp_path, name):
     assert ".venv" in result.stdout + result.stderr
 
 
+def icon_sizes(path):
+    """From the directory of the file. A width or height of 0 means 256."""
+    content = path.read_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", content)
+    assert (reserved, kind) == (0, 1)
+    entries = [struct.unpack_from("<BB", content, 6 + 16 * index) for index in range(count)]
+    return sorted((width or 256, height or 256) for width, height in entries)
+
+
+def test_icon_contains_all_sizes(tmp_path):
+    expected = [(size, size) for size in (16, 24, 32, 48, 64, 128, 256)]
+    assert icon_sizes(ICON) == expected
+    built = tmp_path / "built.ico"
+    subprocess.run([sys.executable, str(SCRIPTS / "build_icon.py"), str(built)], check=True)
+    assert built.read_bytes() == ICON.read_bytes()  # The file belongs to the script.
+
+
 READ_SHORTCUT = """
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut('{path}')
-ConvertTo-Json @{{ target = $link.TargetPath; arguments = $link.Arguments; folder = $link.WorkingDirectory }}
+ConvertTo-Json @{{ target = $link.TargetPath; arguments = $link.Arguments; icon = $link.IconLocation; folder = $link.WorkingDirectory }}
 """
 
 
@@ -102,6 +122,8 @@ def test_shortcut_is_created_and_removed(tmp_path):
     assert Path(shortcut["target"]) == project / ".venv" / "Scripts" / "pythonw.exe"
     assert shortcut["arguments"] == f'"{project / "run.py"}" --dashboard'
     assert Path(shortcut["folder"]) == project
+    icon, index = shortcut["icon"].rsplit(",", 1)
+    assert Path(icon) == ICON and index.strip() == "0"
 
     for expected in ("Shortcut removed", "not installed"):
         uninstall = SCRIPTS / "uninstall_dashboard_shortcut.ps1"

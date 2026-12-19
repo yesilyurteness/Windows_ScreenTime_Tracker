@@ -21,7 +21,7 @@ $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
 $shortcut.TargetPath = $pythonw
 $shortcut.Arguments = "`"$script`" --dashboard"
 $shortcut.WorkingDirectory = $project
-$shortcut.IconLocation = "$env:SystemRoot\System32\shell32.dll,265"
+$shortcut.IconLocation = "$(Join-Path $project 'app\dashboard\static\screen_time.ico'),0"
 $shortcut.Description = 'Opens the Screen Time dashboard'
 $shortcut.Save()
 Write-Host "Shortcut created: $path"

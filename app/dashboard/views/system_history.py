@@ -17,7 +17,6 @@ from app.dashboard.layout import (
     date_controls,
     empty,
     problems,
-    setting_controls,
     show,
     strip_card,
     title,
@@ -37,10 +36,6 @@ def render(context: Context, opened: bool) -> None:
     with st.container(key="header", horizontal=True, vertical_alignment="center"):
         title(context, "nav_system")
         date_controls(context, day, today)
-        with st.container(
-            key="controls", horizontal=True, vertical_alignment="center", width="content"
-        ):
-            setting_controls(context)
     problems(context)
     try:
         _content(context, day, today)

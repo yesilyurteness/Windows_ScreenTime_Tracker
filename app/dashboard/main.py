@@ -1,16 +1,15 @@
 """The script that Streamlit runs for every page. Started by app/dashboard/server.py."""
 
-from pathlib import Path
-
 import streamlit as st
 
-from app.dashboard import components, data, theme
-from app.dashboard.layout import show
-from app.dashboard.views import reports, screen_time, system_history
+from app.dashboard import components, data, menu, theme
 from app.dashboard.settings import Settings
+from app.dashboard.views import reports, screen_time, system_history
 from app.utils.config import ConfigError
 
-FAVICON = Path(__file__).parent / "static" / "favicon.svg"
+# From a file. Streamlit would download the icon of an emoji or a name from Google.
+FAVICON = theme.ICON_PATH
+MENU_WIDTH = 220
 _LAST_PAGE = "last_page"
 
 
@@ -18,13 +17,18 @@ def main() -> None:
     try:
         context = data.load_context()
     except ConfigError as error:
-        st.set_page_config(page_title="Screen Time", page_icon=str(FAVICON))
+        st.set_page_config(page_title="Screen Time Tracker", page_icon=str(FAVICON))
         st.html(f"<style>{theme.css(Settings.theme)}</style>")
         st.html(components.banner("The configuration cannot be read", str(error)))
         return
 
     locale = context.locale
-    st.set_page_config(page_title=locale.text("brand"), page_icon=str(FAVICON), layout="wide")
+    st.set_page_config(
+        page_title=locale.text("brand"),
+        page_icon=str(FAVICON),
+        layout="wide",
+        initial_sidebar_state=MENU_WIDTH,
+    )
     st.html(f"<style>{theme.css(context.settings.theme)}</style>")
 
     def show_screen_time() -> None:
@@ -51,7 +55,7 @@ def main() -> None:
     opened = st.session_state.get(_LAST_PAGE) != page.url_path
     st.session_state[_LAST_PAGE] = page.url_path
     with st.sidebar:
-        show(context, components.brand(locale))
+        menu.render(context)
     page.run()
 
 

@@ -168,6 +168,25 @@ def test_selected_segment_stands_out_in_dark_mode():
     assert contrast(tokens["selected"], tokens["track"]) >= 3
 
 
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_menu_texts_have_enough_contrast(name):
+    tokens = theme.TOKENS[name]
+    assert contrast(tokens["ink"], tokens["nav-active"]) >= 4.5
+    assert contrast(tokens["muted"], tokens["sidebar"]) >= 4.5
+
+
+def test_mini_strip_has_the_places_and_colors_of_the_strip():
+    start, end = local_day_bounds(DAY)
+    runs = [
+        StateRun("active", at("06:00"), at("12:00")),
+        StateRun("locked", at("12:00"), at("18:00")),
+    ]
+    strip = charts.mini_strip(runs, start, end)
+    assert "left:25.000%;width:25.000%;background:var(--active)" in strip
+    assert 'class="stt-locked" style="left:50.000%' in strip
+    assert 'aria-hidden="true"' in strip and "tabindex" not in strip
+
+
 def test_tables_contain_the_same_values():
     table = charts.hour_table(hours({9: {"Browser": 600, "Development": 1200}}), EN)
     assert "09:00–10:00" in table and "30m" in table and "10:00–11:00" not in table

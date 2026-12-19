@@ -13,15 +13,32 @@ def icon(name: str) -> str:
 
 def brand(locale: Locale) -> str:
     return (
-        f'<div class="stt-brand">{icon("hourglass")}<div><strong>{escape(locale.text("brand"))}'
-        f'</strong><span class="stt-muted">{escape(locale.text("local"))}</span></div></div>'
+        '<div class="stt-brand"><span class="stt-logo" aria-hidden="true"></span><div>'
+        f'<strong translate="no">{escape(locale.text("brand"))}</strong>'
+        f'<span class="stt-muted">{escape(locale.text("local"))}</span></div></div>'
     )
 
 
-def status_pill(running: bool, locale: Locale) -> str:
+def tracker_state(running: bool, last: str, locale: Locale) -> str:
     sign = '<span class="stt-dot" aria-hidden="true"></span>' if running else icon("warning")
     text = escape(locale.text("running" if running else "stopped"))
-    return f'<div class="stt-status" role="status">{sign}{text}</div>'
+    note = escape(locale.text("last_record", time=last))
+    return (
+        f'<div class="stt-state"><strong>{sign}{text}</strong>'
+        f'<span class="stt-num">{note}</span></div>'
+    )
+
+
+def today(active: str, strip: str, locale: Locale) -> str:
+    """strip: HTML without a text of its own."""
+    return (
+        f'<div class="stt-today"><span>{escape(locale.text("active_today"))}</span>'
+        f'<strong class="stt-num">{escape(active)}</strong>{strip}</div>'
+    )
+
+
+def version(locale: Locale) -> str:
+    return f'<div class="stt-version">{escape(locale.text("version"))}</div>'
 
 
 def banner(title: str, body: str, command: str | None = None) -> str:

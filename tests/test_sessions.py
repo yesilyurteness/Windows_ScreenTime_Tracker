@@ -358,3 +358,30 @@ def test_span_duration():
     assert day.sessions[0].seconds == 9 * 3600 - 60
     assert not day.sessions[0].is_uncertain
     assert report(POWER_OFF).sessions[0].is_uncertain
+
+
+def test_start_of_the_tracker_on_a_locked_screen_is_a_lock():
+    intervals = [tracked("08:02", "08:02:30", "locked"), tracked("08:02:30", "09:00")]
+    day = report([*BOOT, live("unlock", "08:02:30")], intervals, now=at("09:00"))
+    assert (day.lock_count, day.locked_seconds) == (1, 30)
+    assert "Locked           1 time(s), <1 min" in format_sessions(day)
+
+
+def test_one_lock_is_counted_once():
+    """Sleep divides the locked interval, and so does a restart of the tracker."""
+    intervals = [
+        tracked("08:02", "09:00", "locked"),
+        tracked("09:00", "10:00", "passive"),
+        tracked("10:00", "10:30", "locked"),
+        tracked("10:30", "11:00"),
+        tracked("11:00", "11:10", "locked"),
+        tracked("11:20", "11:30", "locked"),
+    ]
+    events = [*BOOT, live("unlock", "10:30"), live("lock", "11:00"), live("unlock", "11:30")]
+    assert report(events, intervals, now=at("12:00")).lock_count == 2
+
+
+def test_lock_of_an_earlier_session_does_not_hide_a_new_one():
+    events = [*BOOT, live("lock", "16:00"), *POWER_OFF, log("os_start", "18:00")]
+    intervals = [tracked("16:00", "16:59", "locked"), tracked("18:01", "18:05", "locked")]
+    assert report(events, intervals, now=at("19:00")).lock_count == 2

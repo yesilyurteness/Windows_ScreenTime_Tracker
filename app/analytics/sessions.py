@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 
-from app.tracker.intervals import ESTIMATED, LOCKED, Interval
+from app.tracker.intervals import ACTIVE, ESTIMATED, IDLE, LOCKED, Interval
 from app.tracker.system_monitor import (
     CONSOLE,
     ENDSESSION,
@@ -26,6 +26,7 @@ from app.tracker.system_monitor import (
     SHUTDOWN_REQUEST,
     SUSPEND,
     UNEXPECTED_STOP,
+    UNLOCK,
     StoredEvent,
 )
 from app.utils.time_utils import local_day_bounds
@@ -143,7 +144,7 @@ def build_history(
         os_runs=runs,
         sessions=_find_sessions(logged, runs),
         sleeps=_find_sleeps(events),
-        locks=[event.time_utc for event in events if event.event_type == LOCK],
+        locks=_find_locks(events, intervals),
         stops=_find_stops(events, logged, intervals, runs),
         intervals=intervals,
         first_record=first_record
@@ -285,6 +286,26 @@ def _find_sleeps(events: list[StoredEvent]) -> list[Sleep]:
     if start:
         sleeps.append(Sleep(start, None))
     return sleeps
+
+
+def _find_locks(events: list[StoredEvent], intervals: list[Interval]) -> list[datetime]:
+    """Every lock event, and every start of the tracker on a locked screen.
+
+    Windows reports only later locks to the tracker, so that start has no event, only a
+    locked interval. If the screen was already known to be locked, it is the same lock.
+    """
+    steps = [(event.time_utc, event.event_type) for event in events]
+    steps += [(item.start_time_utc, item.activity_type) for item in intervals]
+    locks = []
+    is_locked = False
+    for time, kind in sorted(steps, key=lambda step: step[0]):  # Events first at equal times.
+        if kind == LOCK or (kind == LOCKED and not is_locked):
+            locks.append(time)
+        if kind in (LOCK, LOCKED):
+            is_locked = True
+        elif kind in (UNLOCK, ACTIVE, IDLE, LOGON, LOGOFF, OS_START):
+            is_locked = False
+    return locks
 
 
 def _find_stops(

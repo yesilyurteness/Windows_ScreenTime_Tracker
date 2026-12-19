@@ -61,6 +61,18 @@ def state_strip(runs: list[StateRun], start: datetime, end: datetime, locale: Lo
     )
 
 
+def mini_strip(runs: list[StateRun], start: datetime, end: datetime) -> str:
+    """The same states without texts. Only decoration, so screen readers skip it."""
+    total = (end - start).total_seconds()
+    blocks = "".join(
+        f'<span class="{_state_class(run.state).strip()}" style="'
+        f"left:{(run.start - start).total_seconds() / total:.3%};"
+        f'width:{run.seconds / total:.3%};{_state_color(run.state)}"></span>'
+        for run in runs
+    )
+    return f'<div class="stt-mini" aria-hidden="true">{blocks}</div>'
+
+
 def strip_legend(runs: list[StateRun], locale: Locale) -> str:
     return _legend(
         (

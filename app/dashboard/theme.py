@@ -4,7 +4,11 @@ Streamlit cannot switch its own theme while it runs. Its light theme is therefor
 .streamlit/config.toml, and the tokens are applied over it.
 """
 
+from pathlib import Path
 from urllib.parse import quote
+
+# Also the icon of the browser tab. scripts/build_icon.py draws the one of the shortcut.
+ICON_PATH = Path(__file__).parent / "static" / "icon.svg"
 
 TOKENS = {
     "light": {
@@ -47,7 +51,7 @@ TOKENS = {
         "hover": "#222731",
         "selected": "#E8EBF0",
         "selected-ink": "#151A22",
-        "nav-active": "#232832",
+        "nav-active": "#2B313D",
         "grid": "#272C35",
         "axis": "#4A515D",
         "good": "#53C556",
@@ -72,7 +76,6 @@ _ICONS = {
     "clock": "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>",
     "bars": "<path d='M4 20V10M10 20V4M16 20v-7M22 20H2'/>",
     "computer": "<rect x='3' y='4' width='18' height='12' rx='2'/><path d='M8 20h8M12 16v4'/>",
-    "hourglass": "<path d='M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4'/>",
     "warning": "<path d='M12 3l10 18H2zM12 10v4M12 18h.01'/>",
     "check": "<path d='M5 12l4 4 10-10'/>",
     "moon": "<path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/>",
@@ -112,22 +115,56 @@ _CSS = """
 .stApp button:hover:enabled, [data-testid="stSidebarNavLink"]:hover {
   background: var(--hover) !important; }
 
-/* Below this width the menu is closed, and its button lies over the top of the page. */
+/* The button that opens the closed menu lies over the top of the page. */
+.stApp:has([data-testid="stExpandSidebarButton"]) .stMainBlockContainer { padding-top: 60px; }
+/* Below this width the menu is closed at first. */
 @media (max-width: 768px) { .stMainBlockContainer { padding: 60px 16px 48px; } }
 
-/* Sidebar */
+/* Menu. Streamlit puts its links before all other content, so the wrappers are dissolved and
+   the parts are ordered here: brand, links, state, and the settings at the bottom. */
 [data-testid="stSidebar"] { background: var(--sidebar); border-right: 1px solid var(--border); }
-[data-testid="stSidebarContent"] { display: flex; flex-direction: column;
-  background: var(--sidebar); color: var(--ink); }
-[data-testid="stSidebarUserContent"] { order: 1; padding: 0 9px 24px; }
-[data-testid="stSidebarNav"] { order: 2; }
+[data-testid="stSidebarContent"] { position: relative; display: flex; flex-direction: column;
+  scrollbar-gutter: auto; padding: 28px 12px 20px; background: var(--sidebar); color: var(--ink); }
+[data-testid="stSidebarHeader"] { position: absolute; top: 0; right: 4px; height: 28px;
+  min-height: 0; margin: 0; padding: 0; }
+[data-testid="stSidebarUserContent"], [data-testid="stSidebarUserContent"] > div,
+[data-testid="stSidebarUserContent"] > div > .stVerticalBlock,
+[data-testid="stSidebarUserContent"] [data-testid="stLayoutWrapper"]:has(> [class*="st-key-menu_"])
+  { display: contents; }
+.st-key-menu_brand { order: 1; margin-bottom: 18px; }
+[data-testid="stSidebarNav"] { order: 2; flex: none; padding: 0; }
+[data-testid="stSidebarNavItems"] { max-height: none; padding: 0; margin: 0; }
+.st-key-menu_state { order: 3; margin: 16px 0 24px; padding: 18px 8px 0;
+  border-top: 1px solid var(--border); }
+.st-key-menu_settings { order: 4; margin-top: auto; padding: 0 8px; gap: 10px; }
+.st-key-settings { gap: 8px; flex-wrap: nowrap; justify-content: space-between; }
+[class*="st-key-menu_"] { flex: none; width: 100%; }
 [data-testid="stSidebarNavSeparator"] { display: none; }
-[data-testid="stHeader"] button, [data-testid="stSidebarHeader"] button { color: var(--ink); }
-.stt-brand { display: flex; align-items: center; gap: 12px; }
-.stt-brand .stt-icon { width: 28px; height: 28px; }
-.stt-brand strong { display: block; font-size: 16px; font-weight: 700; }
-.stt-brand span { font-size: 13px; }
-[data-testid="stSidebarNavLink"] { min-height: 44px; gap: 10px; padding: 0 12px;
+[data-testid="stHeader"] button, [data-testid="stSidebarHeader"] button,
+[data-testid="stHeader"] button *, [data-testid="stSidebarHeader"] button * {
+  color: var(--ink) !important; }
+/* The name stands on the line of the page title, which is centered in a row of 44px. */
+.stt-brand { display: flex; align-items: flex-start; gap: 8px; min-height: 44px;
+  padding: 9px 0 0 8px; }
+.stt-logo { flex: none; width: 26px; height: 26px; background: @icon@; }
+.stt-brand strong { display: block; font-size: 15px; line-height: 26px; font-weight: 700;
+  white-space: nowrap; }
+.stt-brand div > span { display: block; font-size: 12px; line-height: 16px; }
+.stt-state strong { display: flex; align-items: center; gap: 8px; font-size: 14px;
+  font-weight: 600; }
+.stt-state > span, .stt-today > span, .stt-version { display: block; font-size: 13px;
+  color: var(--muted); }
+.stt-state > span { margin: 2px 0 0 18px; }
+.stt-state strong:has(.stt-icon) + span { margin-left: 24px; }
+.stt-state .stt-icon { width: 16px; height: 16px; background: var(--warning); }
+.stt-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
+.stt-today { margin-top: 18px; }
+.stt-today strong { display: block; font-size: 20px; line-height: 1.4; font-weight: 700; }
+.stt-mini { position: relative; height: 6px; margin-top: 8px; border-radius: 3px;
+  overflow: hidden; background: var(--track); }
+.stt-mini span { position: absolute; top: 0; height: 100%; min-width: 1px; }
+.stt-mini .stt-none { background: var(--sidebar); }
+[data-testid="stSidebarNavLink"] { min-height: 44px; gap: 10px; padding: 0 8px;
   border-radius: 8px; background: transparent; }
 [data-testid="stSidebarNavLink"] p { font-size: 15px; font-weight: 500; color: var(--muted); }
 [data-testid="stSidebarNavLink"]::before { content: ""; flex: none; width: 18px; height: 18px;
@@ -154,18 +191,11 @@ _CSS = """
 .stApp .stButtonGroup button p { font-size: 14px; font-weight: 600; }
 .stApp .stButtonGroup button[aria-checked="true"] { background: var(--selected) !important;
   color: var(--selected-ink); }
-.st-key-header { gap: 12px 16px; }
-.st-key-header > *, .st-key-controls > *, .st-key-date > * { flex: 0 0 auto; width: auto; }
-.st-key-header > :last-child { flex-shrink: 1; }
+.st-key-header { gap: 12px 16px; min-height: 44px; }
+.st-key-header > *, .st-key-settings > *, .st-key-date > * { flex: 0 0 auto; width: auto; }
 .st-key-date { gap: 6px; }
-.st-key-controls { gap: 10px; }
-.st-key-header > :last-child { margin-left: auto; }
+.st-key-header > .st-key-view, .st-key-header > :has(> .st-key-view) { margin-left: auto; }
 .stt-date { min-width: 170px; text-align: center; font-weight: 600; font-size: 15px; }
-.stt-status { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--card);
-  font-size: 14px; font-weight: 500; white-space: nowrap; }
-.stt-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
-.stt-status .stt-icon { width: 16px; height: 16px; background: var(--warning); }
 
 /* Messages */
 .stt-banner { display: flex; gap: 12px; padding: 14px 18px; border: 1px solid var(--border);
@@ -297,7 +327,7 @@ _CSS = """
 def css(theme: str) -> str:
     tokens = " ".join(f"--{name}: {value};" for name, value in TOKENS[theme].items())
     nav = '[data-testid="stSidebarNavItems"] li:nth-child({}) a::before'
-    icons = {f".stt-{name}": name for name in ("check", "clock", "hourglass", "warning")}
+    icons = {f".stt-{name}": name for name in ("check", "clock", "warning")}
     icons |= {nav.format(place): name for place, name in enumerate(_NAV_ICONS, start=1)}
     icons |= {
         ".st-key-icon_previous button::before": "previous",
@@ -306,7 +336,8 @@ def css(theme: str) -> str:
     }
     masks = "\n".join(f"{target} {{ mask: {_mask(name)}; }}" for target, name in icons.items())
     root = f":root, .stApp {{ {tokens} color-scheme: {theme} !important; }}"
-    return f"{root}\n{_CSS}\n{masks}"
+    icon = f'url("data:image/svg+xml,{quote(ICON_PATH.read_text(encoding="utf-8"))}")'
+    return f"{root}\n{_CSS.replace('@icon@', icon)}\n{masks}"
 
 
 def _mask(name: str) -> str:

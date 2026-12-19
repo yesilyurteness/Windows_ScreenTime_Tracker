@@ -12,13 +12,15 @@ from app.dashboard.settings import LANGUAGES
 NO_VALUE = "–"
 
 _EN = {
-    "brand": "Screen Time",
+    "brand": "Screen Time Tracker",
     "local": "Local · Windows",
     "nav_screen": "Screen Time",
     "nav_reports": "Reports",
     "nav_system": "System history",
     "running": "Tracking",
     "stopped": "Stopped",
+    "last_record": "Last record {time}",
+    "version": "v1.0 · local data",
     "stopped_title": "The tracker is not running",
     "stopped_last": "Last record: {time}. Times after that are not counted.",
     "stopped_none": "Nothing has been recorded yet.",
@@ -174,13 +176,15 @@ _EN = {
 }
 
 _TR = {
-    "brand": "Ekran Süresi",
+    "brand": "Screen Time Tracker",
     "local": "Yerel · Windows",
     "nav_screen": "Ekran Süresi",
     "nav_reports": "Raporlar",
     "nav_system": "Sistem geçmişi",
     "running": "Takip ediliyor",
     "stopped": "Durduruldu",
+    "last_record": "Son kayıt {time}",
+    "version": "v1.0 · yerel veri",
     "stopped_title": "Tracker çalışmıyor",
     "stopped_last": "Son kayıt: {time}. Sonraki süre sayılmıyor.",
     "stopped_none": "Henüz hiç kayıt yok.",

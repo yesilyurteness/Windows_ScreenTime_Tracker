@@ -1,4 +1,4 @@
-"""Streamlit parts shared by the pages: header controls, chart cards and problems."""
+"""Streamlit parts shared by the pages: date controls, chart cards and problems."""
 
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -7,12 +7,11 @@ from html import escape
 
 import streamlit as st
 
-from app.analytics.activity import day_states, week_days
+from app.analytics.activity import StateRun, day_states, week_days
 from app.analytics.sessions import History, off_periods
 from app.analytics.usage import summarize_day
 from app.dashboard import charts, components
-from app.dashboard.data import Context, change_settings
-from app.dashboard.settings import LANGUAGES
+from app.dashboard.data import Context
 from app.tracker.intervals import OPEN, Interval
 from app.utils.time_utils import local_day_bounds, utc_now
 
@@ -76,27 +75,6 @@ def date_controls(context: Context, day: date, today: date, is_week: bool = Fals
         )
 
 
-def setting_controls(context: Context) -> None:
-    """Language and theme. They are the same on every page and apply to the whole app."""
-    locale = context.locale
-    st.session_state["language"] = context.settings.language
-    st.segmented_control(
-        locale.text("language"),
-        LANGUAGES,
-        format_func=str.upper,
-        key="language",
-        required=True,
-        label_visibility="collapsed",
-        on_change=lambda: change_settings(context, language=st.session_state["language"]),
-    )
-    other = "light" if context.settings.theme == "dark" else "dark"
-    st.button(
-        locale.text(f"to_{other}"),
-        key="icon_theme",
-        on_click=lambda: change_settings(context, theme=other),
-    )
-
-
 def problems(context: Context) -> None:
     locale = context.locale
     if context.settings_unsaved:
@@ -158,8 +136,7 @@ def strip_card(
     """The states of the computer during the day."""
     locale = context.locale
     start, end = local_day_bounds(day)
-    known_until = min(end, _known_until(intervals, running))
-    runs = day_states(intervals, off_periods(history), start, known_until)
+    runs = known_states(day, intervals, history, running)
     estimated = summarize_day(intervals, start, end).estimated_count
 
     def chart() -> str:
@@ -178,6 +155,15 @@ def strip_card(
         lambda: charts.strip_table(runs, end, locale),
         note,
     )
+
+
+def known_states(
+    day: date, intervals: list[Interval], history: History, running: bool
+) -> list[StateRun]:
+    """The states of the day, up to now if it is today."""
+    start, end = local_day_bounds(day)
+    known_until = min(end, _known_until(intervals, running))
+    return day_states(intervals, off_periods(history), start, known_until)
 
 
 def _known_until(intervals: list[Interval], running: bool) -> datetime:

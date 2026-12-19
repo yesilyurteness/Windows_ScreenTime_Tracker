@@ -21,7 +21,6 @@ from app.dashboard.layout import (
     empty,
     hint,
     problems,
-    setting_controls,
     show,
     strip_card,
     title,
@@ -45,12 +44,7 @@ def render(context: Context, opened: bool) -> None:
     with st.container(key="header", horizontal=True, vertical_alignment="center"):
         title(context, "nav_screen")
         date_controls(context, day, today, is_week)
-        with st.container(
-            key="controls", horizontal=True, vertical_alignment="center", width="content"
-        ):
-            show(context, components.status_pill(running, context.locale))
-            _view_control(context, is_week)
-            setting_controls(context)
+        _view_control(context, is_week)
     problems(context)
     _content(context, day, today, is_week, running)
 

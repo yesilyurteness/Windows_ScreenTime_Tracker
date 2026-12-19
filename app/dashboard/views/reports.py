@@ -13,7 +13,6 @@ from app.dashboard.layout import (
     empty,
     hint,
     problems,
-    setting_controls,
     show,
     title,
 )
@@ -37,10 +36,6 @@ def render(context: Context, opened: bool) -> None:
     with st.container(key="header", horizontal=True, vertical_alignment="center"):
         title(context, "nav_reports")
         _range_control(context, count)
-        with st.container(
-            key="controls", horizontal=True, vertical_alignment="center", width="content"
-        ):
-            setting_controls(context)
     problems(context)
     try:
         _content(context, count, date.today())

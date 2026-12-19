@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import streamlit as st
+from streamlit.commands.page_config import _get_favicon_string
 from streamlit.testing.v1 import AppTest
 
 from app.analytics.reports import format_sessions
@@ -20,6 +21,7 @@ from app.database.connection import DB_FILE_NAME, open_database
 from app.tracker.instance import Instance
 from app.tracker.intervals import Interval
 from app.utils.config import Config, ConfigError
+from app.utils.time_utils import local_day_bounds
 
 MAIN = Path(main.__file__)
 PAST_DAY = date(2026, 1, 5)  # A Monday.
@@ -106,6 +108,78 @@ def test_running_tracker(recorded):
     assert "Tracking" in page and "The tracker is not running" not in page
 
 
+def add_today(config):
+    """90 active minutes since midnight. Early in the night they end in the future."""
+    engine = open_database(config.data_dir)
+    start = local_day_bounds(date.today())[0]
+    with engine.begin() as connection:
+        for activity, minutes in (("active", 90), ("locked", 10)):
+            end = start + timedelta(minutes=minutes)
+            repository.add_closed_interval(connection, Interval("a.exe", activity, start, end))
+            start = end
+    engine.dispose()
+    return f"{start.astimezone():%H:%M}"
+
+
+def menu(app):
+    return "\n".join(element.proto.body for element in app.sidebar.get("html"))
+
+
+@pytest.mark.parametrize(
+    ("language", "state", "last", "today", "active", "version"),
+    [
+        ("en", "Tracking", "Last record", "Active today", "1h 30m", "v1.0 · local data"),
+        ("tr", "Takip ediliyor", "Son kayıt", "Bugün aktif", "1 sa 30 dk", "v1.0 · yerel veri"),
+    ],
+)
+def test_menu_with_a_running_tracker(recorded, language, state, last, today, active, version):
+    save_settings(recorded.data_dir, Settings(language, "light"))
+    clock = add_today(recorded)
+    with Instance.acquire():
+        text = menu(open_app(date=str(PAST_DAY)))  # The menu shows today on every day.
+    assert "Screen Time Tracker" in text and version in text
+    assert state in text and "stt-dot" in text and "stt-warning" not in text
+    assert f"{last} {clock}" in text
+    assert today in text and f">{active}<" in text
+    assert 'class="stt-mini" aria-hidden="true"' in text and "stt-mark" not in text
+
+
+@pytest.mark.parametrize(
+    ("language", "state", "last", "today"),
+    [
+        ("en", "Stopped", "Last record Tue 6 Jan 10:00", "Active today"),
+        ("tr", "Durduruldu", "Son kayıt 6 Oca Sal 10:00", "Bugün aktif"),
+    ],
+)
+def test_menu_with_a_stopped_tracker_and_nothing_today(recorded, language, state, last, today):
+    save_settings(recorded.data_dir, Settings(language, "light"))
+    text = menu(open_app(date=str(PAST_DAY)))
+    assert state in text and "stt-warning" in text and "stt-dot" not in text
+    assert last in text
+    assert today in text and ">–<" in text
+
+
+def test_menu_without_a_database(config):
+    text = menu(open_app())
+    assert "Last record –" in text and ">–<" in text
+
+
+def test_language_and_theme_are_only_in_the_menu(recorded):
+    app = open_app()
+    assert app.sidebar.segmented_control(key="language") and app.sidebar.button(key="icon_theme")
+    assert [control.key for control in app.main.segmented_control] == ["view"]
+    assert "icon_theme" not in [button.key for button in app.main.button]
+
+
+def test_icon_of_the_browser_tab_is_a_local_file():
+    """Streamlit downloads the icon of an emoji or a name from Google, but not that of a file."""
+    assert main.FAVICON.is_file() and main.FAVICON.is_relative_to(MAIN.parent)
+    url = _get_favicon_string(str(main.FAVICON))
+    assert url.startswith(("data:", "/media/")) or url == ""
+    text = main.FAVICON.read_text(encoding="utf-8")
+    assert "href" not in text and "url(" not in text
+
+
 def test_week(recorded):
     page = html(open_app(date="2026-01-07", view="week"))
     assert "5–11 Jan 2026" in page
@@ -173,7 +247,8 @@ def test_week_chart_has_a_table(recorded):
     app = open_app(date=str(PAST_DAY), view="week")
     check(app.button(key="table_week").click().run())
     assert "Tue 6 Jan" in html(app)
-    assert html(app).count(">–<") == 11  # Five days with two columns, and the other apps.
+    # Five days with two columns, the other apps, and the active time of today in the menu.
+    assert html(app).count(">–<") == 12
 
 
 def test_damaged_category_file_is_reported(recorded):
