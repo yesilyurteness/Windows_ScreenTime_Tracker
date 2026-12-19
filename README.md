@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.2. Foreground app and active/idle/passive/locked tracking, lock, sleep and shutdown events, Windows Event Log import, SQLite storage, and CLI reports for daily usage and sessions. Must be started manually until v0.3 (autostart).**
+**Status: v0.3. Starts at sign-in and restarts after a crash. Foreground app and active/idle/passive/locked tracking, lock, sleep and shutdown events, Windows Event Log import, SQLite storage, and CLI reports for daily usage and sessions.**
 
 ## Overview
 
@@ -42,12 +42,15 @@ flowchart LR
 - **Session and system events:** While the tracker runs, a hidden window receives Windows notifications for lock, unlock, sleep, wake, logoff and shutdown. Each one is stored with its source and the time it was received. If the notifications fail, the tracker logs the error and continues with the gap rule.
 - **Locked:** Locking closes the open interval at once and starts a locked interval without a process name. Foreground application, input and sound are ignored until the unlock. Locked time never counts as active, idle or passive.
 - **Sleep:** The open interval ends when Windows announces sleep, and the time until waking is passive. If the computer was locked before, it is locked again after waking until you unlock it.
-- **Shutdown and logoff:** When Windows ends the session or the console window is closed, the open interval is saved as `closed` and the tracker exits by itself.
+- **Shutdown and logoff:** When Windows ends the session, or the console window of a manually started tracker is closed, the open interval is saved as `closed` and the tracker exits by itself.
 - **Start in a locked session:** If the computer is already locked when the tracker starts, it starts with a locked interval. If Windows does not report the lock state, the tracker waits for the next lock event.
 - **Event Log import:** The tracker only sees events while it runs. At each start it therefore imports computer starts and stops, sleep, wake-ups and your sign-ins and sign-outs from the Windows System log. It reads the last 30 days, or back to the last imported event if that is older. Events that are already stored are skipped, even if two commands import at the same time. If the import fails, the error is logged and tracking continues.
 - **Computer runs, user sessions and tracking:** These are three different things. A run lasts from a computer start to its stop, a session from sign-in to sign-out, and the tracker can cover all or part of a session. Runs and sessions are calculated from the stored events when a report is printed. They have no table of their own.
 - **Fast Startup:** With Fast Startup, "Shut down" signs you out and hibernates Windows instead of ending it completely. Reports show this as `power off (fast startup)`, not as sleep.
-- **Autostart:** A per-user Task Scheduler task starts the tracker at logon. The dashboard does not start automatically.
+- **Autostart:** A per-user Task Scheduler task starts a small supervisor without a window when you sign in. The supervisor starts the tracker. The dashboard does not start automatically.
+- **Restart after a crash:** If the tracker crashes or is killed, the supervisor starts it again after 5 seconds. The pause doubles with every further failure, up to 5 minutes. It does not restart a tracker that you stopped. Task Scheduler's own restart setting is not enough: in tests on Windows 11 it only reacted to a program that could not be started.
+- **Single instance:** Only one tracker runs per Windows session. A second one writes a line to the log and exits with code 0. Reports and other commands are not affected.
+- **Startup check:** Before tracking, the tracker and the supervisor check that they run in the project's `.venv` and that the required packages can be imported. If not, the reason is logged and they exit with code 1.
 
 ## Privacy by design
 
@@ -64,7 +67,7 @@ flowchart LR
 - Whether the foreground application plays sound is checked every second, but only the resulting active/idle state is stored.
 - All data stays on your computer. The application sends nothing over the internet.
 - The dashboard is limited to the local machine (`127.0.0.1`).
-- Logs contain no sensitive content.
+- Logs contain no process names, window titles or typed text. The path of your Windows profile, which contains your user name, is written as `%USERPROFILE%`, also in error details.
 - No administrator rights are required.
 
 Local storage is not encrypted. Other software running under your Windows account can read the files.
@@ -85,7 +88,7 @@ Local storage is not encrypted. Other software running under your Windows accoun
 | pandas | Reporting and data analysis |
 | PyYAML | Configuration file |
 | pytest | Automated tests |
-| PowerShell | Autostart install and uninstall scripts |
+| PowerShell | Autostart, start and stop scripts |
 
 ## Roadmap
 
@@ -111,12 +114,14 @@ Local storage is not encrypted. Other software running under your Windows accoun
 - Windows Event Log integration
 - Handling of incomplete records after an unexpected shutdown
 
-### v0.3 — Autostart & reliability (🔲 planned)
+### v0.3 — Autostart & reliability (✅ done)
 
 - Start at logon through Task Scheduler, without administrator rights
-- Single-instance guard
-- Error handling and log rotation (basic rotation is already in place)
-- Install and uninstall scripts
+- Restart after a crash
+- Single-instance guard, `--stop` and `--status`
+- Startup check, error logging without a console and log rotation
+- Install, uninstall, start and stop scripts
+- Exact dependency versions in `requirements-lock.txt`
 
 ### v1.0 — Dashboard & reporting (🔲 planned)
 
@@ -147,15 +152,16 @@ Modules without a working implementation yet are placeholders.
 ```text
 windows-screen-time-tracker/
 ├── app/
-│   ├── tracker/        # Tracking loop, foreground, idle, audio, system events, Event Log
+│   ├── tracker/        # Tracking loop, supervisor, foreground, idle, audio, system events, Event Log
 │   ├── database/       # Connection, models, repository, migrations
 │   ├── analytics/      # Usage, session and report calculations
 │   ├── dashboard/      # Streamlit components, charts and pages
-│   └── utils/          # Configuration, logging, time helpers
+│   └── utils/          # Configuration, logging, startup check, autostart status, time helpers
 ├── scripts/            # PowerShell start and autostart scripts
 ├── tests/              # pytest tests
 ├── config.yaml         # Application settings
-├── requirements.txt    # Runtime dependencies
+├── requirements.txt    # Runtime dependencies with minimum versions
+├── requirements-lock.txt  # Exact tested versions, used for the installation
 ├── requirements-dev.txt
 └── run.py              # Entry point
 ```
@@ -164,24 +170,55 @@ windows-screen-time-tracker/
 
 Requires Windows 11 and Python 3.14. Run all commands in PowerShell from the project folder.
 
-**Install**
+### Installation
 
 ```powershell
 py -3.14 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pip install -r requirements-lock.txt
 ```
 
-If `py` is not available, use `python -m venv .venv`.
+If `py` is not available, use `python -m venv .venv`. The folder must be named `.venv`.
 
-**Run**
+`requirements-lock.txt` contains the exact versions that were tested, including pytest. `requirements.txt` lists only the direct dependencies with minimum versions.
+
+### Autostart
+
+Install the autostart task and start the tracker right away:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_autostart.ps1 -StartNow
+```
+
+Without `-StartNow`, the tracker starts the next time you sign in. Administrator rights are not needed. `-ExecutionPolicy Bypass` applies only to this one command and does not change your system settings.
+
+| Action | Command |
+| --- | --- |
+| Show the status | `.venv\Scripts\python run.py --status` |
+| Stop until the next sign-in | `powershell -ExecutionPolicy Bypass -File scripts\stop_tracker.ps1` |
+| Start again | `powershell -ExecutionPolicy Bypass -File scripts\start_tracker.ps1` |
+| Update the task | Run `install_autostart.ps1` again |
+| Remove | `powershell -ExecutionPolicy Bypass -File scripts\uninstall_autostart.ps1` |
+
+- `--status` shows whether the tracker runs, the time of the last interval (without the application), and whether the task is installed and all files it needs exist.
+- Stopping saves the open interval. `.venv\Scripts\python run.py --stop` does the same as the script and also stops a tracker that was started manually.
+- Do not use "End" in Task Scheduler. It ends only the supervisor, and the tracker keeps running.
+- Uninstalling stops the tracker and removes the task. Your data is kept, and the script shows where it is and how to delete it.
+- If Python is updated or reinstalled, or if you move the project folder, run `install_autostart.ps1` again. The task stores the path of the project, and `.venv` stores the path of the Python installation from the time they were created. If the script reports that `.venv` does not work, delete the `.venv` folder, repeat the installation above and run the script again.
+- The task runs without a time limit and also on battery power.
+
+If the tracker does not run, look at `tracker.log` and `supervisor.log` in the [log folder](#configuration--data-location). Errors that occur before the configuration is read are always logged in the default folder.
+
+### Commands
+
+**Run manually**
 
 ```powershell
 .venv\Scripts\python run.py
 ```
 
-This tracks the foreground application and stores the intervals in the database until you press Ctrl+C. Run only one tracker at a time.
+This tracks the foreground application and stores the intervals in the database until you press Ctrl+C. If a tracker is already running, for example through autostart, the command ends without doing anything.
 
-To see system events and closed intervals on the console:
+To see system events and closed intervals on the console (stop a tracker that runs in the background first):
 
 ```powershell
 .venv\Scripts\python run.py --verbose
@@ -299,11 +336,11 @@ Settings are in `config.yaml`. All of them are required.
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The log file rotates at about 1 MB and three old files are kept.
+Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The tracker writes `tracker.log` and the supervisor `supervisor.log`. Each rotates at about 1 MB, and three old files of each are kept.
 
 The first start of v0.2, including `--summary`, updates an existing database to the new format. All records are kept, and a backup named `screen_time.db.v1-<UTC time>.bak` is created next to the database first. The backup is never deleted automatically. v0.1.1 cannot open an updated database. To go back, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`.
 
-Stop the tracker before deleting anything. To delete only the recorded usage, including backups:
+Stop the tracker with `run.py --stop` before deleting anything. To delete only the recorded usage, including backups:
 
 ```powershell
 Remove-Item "$env:LOCALAPPDATA\ScreenTimeTracker\data\screen_time.db*"
@@ -327,7 +364,12 @@ These follow from the design of the current version.
 - Microsoft Store (UWP) applications that are suspended or minimized may appear as `ApplicationFrameHost.exe` instead of their own name.
 - After a crash, the time since the last checkpoint is lost (up to about a minute, or two if the state had just become idle). An estimated active interval can include up to 60 seconds without input or sound, because idle time is only recognized after the threshold.
 - An interval that is stopped unexpectedly before its first checkpoint can remain as an estimated interval of 0 seconds.
-- There is no protection against running two trackers yet. The second one marks the open interval of the first as estimated, and the first one then stops with an error.
+- The first seconds after signing in are not recorded. In tests this took 28 to 32 seconds after a restart, 13 to 15 seconds after a Fast Startup and 2 to 9 seconds after signing out and in. Several test trackers started at the same time, so one tracker may be faster.
+- Saving the last interval at sign-out, restart and shutdown was tested on one Windows 11 computer, with five or six attempts for each tested way of starting the tracker. If it fails, the interval is marked as estimated.
+- If the supervisor itself is killed, the tracker keeps running but is not restarted after a crash until the next sign-in or start.
+- The supervisor starts the Python interpreter directly instead of through `.venv\Scripts\pythonw.exe`, because a tracker behind that launcher was ended at shutdown before it could save. This relies on undocumented behavior of Python that its `multiprocessing` module also uses. A test checks it.
+- If you move the project folder, autostart stops working until you run `install_autostart.ps1` again.
+- The task name is the same for all Windows users, so only one user of a computer can install autostart.
 - If the system clock is set back while the tracker is not running, new intervals can overlap older ones.
 - Application usage cannot be reconstructed for periods when the tracker was not running.
 - Locks are only known while the tracker runs. The System log does not contain them.

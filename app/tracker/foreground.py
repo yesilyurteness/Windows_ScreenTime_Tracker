@@ -14,13 +14,19 @@ UWP_FRAME_HOST = "applicationframehost.exe"
 
 logger = logging.getLogger(__name__)
 
+_window_missing = False
+
 
 def get_foreground_process_name() -> str | None:
     """Return the foreground process name, or None if it cannot be determined."""
+    global _window_missing
     hwnd = win32gui.GetForegroundWindow()
     if not hwnd:
-        logger.debug("No foreground window")
+        if not _window_missing:  # It can stay missing for minutes, with one check per second.
+            logger.debug("No foreground window")
+        _window_missing = True
         return None
+    _window_missing = False
 
     thread_id, pid = win32process.GetWindowThreadProcessId(hwnd)
     # For a window that no longer exists, Windows returns thread id 0 and pywin32 does not

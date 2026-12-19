@@ -262,3 +262,11 @@ def test_naive_datetime_is_rejected(connection):
         repository.add_closed_interval(
             connection, Interval(CHROME, "active", naive, naive + timedelta(seconds=1))
         )
+
+
+def test_last_interval_has_times_and_status_but_no_process(db):
+    with db.begin() as connection:
+        assert repository.last_interval(connection) is None
+        repository.add_closed_interval(connection, interval(0, 10))
+        repository.open_interval(connection, interval(10, 20))
+        assert repository.last_interval(connection) == (at(10), at(10), "open")

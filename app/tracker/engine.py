@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Callable
 
 from app.database import repository
 from app.database.connection import DATABASE_ERRORS, database_error_text, open_database
@@ -29,10 +30,10 @@ PROBE_INTERVAL_SECONDS = 1
 logger = logging.getLogger(__name__)
 
 
-def run_tracker(config: Config) -> int:
-    """Track until Ctrl+C, the end of the Windows session or an unexpected error.
+def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: False) -> int:
+    """Track until Ctrl+C, --stop, the end of the Windows session or an unexpected error.
 
-    Returns the process exit code.
+    Returns the process exit code. stop_requested is asked once per check.
 
     A failed database write also stops the tracker. Running on without storing anything
     would look like tracking while the data is lost.
@@ -57,7 +58,7 @@ def run_tracker(config: Config) -> int:
 
     tracker = IntervalTracker(config.poll_interval_seconds, config.idle_threshold_seconds)
     recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
-    logger.info("Tracker started, press Ctrl+C to stop")
+    logger.info("Tracker started, stop it with Ctrl+C or run.py --stop")
     monitor = SystemMonitor()
     monitor.start()
     last_audible: float | None = None
@@ -77,6 +78,9 @@ def run_tracker(config: Config) -> int:
                 # Written before the next sample, because the computer may fall asleep now.
                 closed = _apply_events(tracker, events)
                 recorder.record(closed, tracker.open_interval, time.monotonic(), _real(events))
+            if stop_requested():
+                logger.info("Tracker stopped by --stop")
+                break
 
             now_monotonic = time.monotonic()
             process_name, idle_seconds = None, 0.0

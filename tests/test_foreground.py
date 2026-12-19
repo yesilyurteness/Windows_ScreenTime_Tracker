@@ -142,3 +142,12 @@ def test_normal_application_does_not_search_child_windows(windows, monkeypatch):
         lambda *args: pytest.fail("child windows were searched"),
     )
     assert foreground.get_foreground_process_name() == "chrome.exe"
+
+
+def test_missing_window_is_logged_only_when_the_state_changes(windows, caplog, monkeypatch):
+    monkeypatch.setattr(foreground, "_window_missing", False)
+    caplog.set_level(logging.DEBUG)
+    for hwnd in (0, 0, 0, 10, 10, 0, 0):
+        windows(hwnd=hwnd, process=FakeProcess)
+        foreground.get_foreground_process_name()
+    assert caplog.text.count("No foreground window") == 2

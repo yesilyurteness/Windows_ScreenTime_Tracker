@@ -6,26 +6,67 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from app.analytics.reports import format_sessions, format_summary
-from app.analytics.sessions import build_history, report_day
-from app.analytics.usage import summarize_day
-from app.database.connection import (
-    DATABASE_ERRORS,
-    DB_FILE_NAME,
-    database_error_text,
-    open_database,
+from app.utils.environment import find_problems
+from app.utils.logger import (
+    DEFAULT_LOG_DIR,
+    LOG_FILE_NAME,
+    SUPERVISOR_LOG_FILE_NAME,
+    setup_logging,
 )
-from app.database.repository import read_intervals, read_system_events
-from app.tracker.engine import run_probe, run_tracker
-from app.tracker.event_log import import_events
-from app.utils.config import Config, ConfigError, load_config
-from app.utils.logger import setup_logging
-from app.utils.time_utils import local_day_bounds, utc_now
 
+PROJECT_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = PROJECT_DIR / "config.yaml"
 MAX_REPORT_DAYS = 366
-CONFIG_PATH = Path(__file__).resolve().parent / "config.yaml"
 
 logger = logging.getLogger("screen_time_tracker")
+
+
+def report_startup_errors(errors: list[str], file_name: str = LOG_FILE_NAME) -> int:
+    """Log why nothing was started. Without a console, the log is the only place to see it.
+
+    Returns the process exit code.
+    """
+    try:
+        setup_logging(DEFAULT_LOG_DIR, file_name=file_name)
+    except OSError as error:
+        print(f"Cannot write the log file: {error.strerror}", file=sys.stderr)
+        print(*errors, sep="\n", file=sys.stderr)
+        return 1
+    for error in errors:
+        logger.error("Not started: %s", error)
+    return 1
+
+
+# Outside .venv the packages are missing, and these imports fail before main() could log it.
+try:
+    from app.analytics.reports import format_sessions, format_summary
+    from app.analytics.sessions import build_history, report_day
+    from app.analytics.usage import summarize_day
+    from app.database.connection import (
+        DATABASE_ERRORS,
+        DB_FILE_NAME,
+        database_error_text,
+        open_database,
+    )
+    from app.database.repository import last_interval, read_intervals, read_system_events
+    from app.tracker.engine import run_probe, run_tracker
+    from app.tracker.event_log import import_events
+    from app.tracker.instance import (
+        Instance,
+        StopResult,
+        StopSignal,
+        is_running,
+        is_stop_signal_present,
+        request_stop,
+    )
+    from app.tracker.supervisor import run_supervisor, tracker_interpreter
+    from app.utils import autostart
+    from app.utils.config import Config, ConfigError, load_config
+    from app.utils.time_utils import local_day_bounds, utc_now
+except ImportError as import_error:
+    if __name__ != "__main__":
+        raise
+    sys.exit(report_startup_errors(find_problems(PROJECT_DIR) or [str(import_error)]))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,6 +89,19 @@ def main(argv: list[str] | None = None) -> int:
         "--import-events",
         action="store_true",
         help="import start, stop, sleep and sign-in events from the Windows event log and exit",
+    )
+    modes.add_argument(
+        "--status",
+        action="store_true",
+        help="show whether the tracker runs, the last interval and the autostart task and exit",
+    )
+    modes.add_argument(
+        "--stop", action="store_true", help="stop the running tracker, save its data and exit"
+    )
+    modes.add_argument(
+        "--supervise",
+        action="store_true",
+        help="run the tracker and restart it after a crash (used by the autostart task)",
     )
     days = parser.add_mutually_exclusive_group()
     days.add_argument(
@@ -72,6 +126,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--days requires --sessions")
     if args.probe:
         return run_probe()
+    if args.stop:
+        return stop_tracker()
+    if args.supervise:
+        return start_supervisor()
+    if not (args.summary or args.import_events or args.sessions or args.status):
+        return start_tracker(args.verbose)
 
     try:
         config = load_config(CONFIG_PATH)
@@ -83,12 +143,23 @@ def main(argv: list[str] | None = None) -> int:
         return print_summary(config, args.date or date.today())
     if args.import_events:
         return import_event_log(config)
-    if args.sessions:
-        last = args.date or date.today()
-        ages = reversed(range(args.days or 1))
-        return print_sessions(config, [last - timedelta(days=age) for age in ages])
+    if args.status:
+        return print_status(config)
+    last = args.date or date.today()
+    ages = reversed(range(args.days or 1))
+    return print_sessions(config, [last - timedelta(days=age) for age in ages])
 
-    setup_logging(config.log_dir, verbose=args.verbose)
+
+def start_tracker(verbose: bool) -> int:
+    problems = find_problems(PROJECT_DIR)
+    if problems:
+        return report_startup_errors(problems)
+    try:
+        config = load_config(CONFIG_PATH)
+    except ConfigError as error:
+        return report_startup_errors([f"Configuration error: {error}"])
+
+    setup_logging(config.log_dir, verbose=verbose)
     # Resolved directories are not logged because they contain the Windows user name.
     logger.info(
         "Config loaded: poll_interval=%ss idle_threshold=%ss checkpoint_interval=%ss "
@@ -98,7 +169,97 @@ def main(argv: list[str] | None = None) -> int:
         config.checkpoint_interval_seconds,
         config.dashboard_host,
     )
-    return run_tracker(config)
+    try:
+        # The signal comes first, so that --stop works as soon as the tracker is running.
+        with StopSignal() as stop:
+            instance = Instance.acquire()
+            if instance is None:
+                logger.info("Another tracker is already running, nothing to do")
+                return 0
+            with instance:
+                return run_tracker(config, stop.is_set)
+    except Exception:
+        logger.exception("Tracker ended by an unexpected error")
+        return 1
+
+
+def start_supervisor() -> int:
+    problems = find_problems(PROJECT_DIR)
+    if problems:
+        return report_startup_errors(problems, SUPERVISOR_LOG_FILE_NAME)
+    try:
+        config = load_config(CONFIG_PATH)
+    except ConfigError as error:
+        return report_startup_errors([f"Configuration error: {error}"], SUPERVISOR_LOG_FILE_NAME)
+
+    setup_logging(config.log_dir, file_name=SUPERVISOR_LOG_FILE_NAME)
+    logger.info("Supervisor started")
+    try:
+        with StopSignal() as stop:
+            return run_supervisor([tracker_interpreter(), str(PROJECT_DIR / "run.py")], stop)
+    except Exception:
+        logger.exception("Supervisor ended by an unexpected error")
+        return 1
+
+
+def stop_tracker() -> int:
+    """Does not read the configuration, so it also works after a faulty change to it."""
+    try:
+        result = request_stop()
+    except Exception as error:
+        print(f"Cannot stop the tracker: {type(error).__name__}", file=sys.stderr)
+        return 1
+    if result is StopResult.TIMED_OUT:
+        print("The tracker did not stop in time. Try again or check the log.", file=sys.stderr)
+        return 1
+    stopped = result is StopResult.STOPPED
+    print("Tracker stopped" if stopped else "The tracker is not running")
+    return 0
+
+
+def print_status(config: Config) -> int:
+    if is_running():
+        tracker = "running"
+    elif is_stop_signal_present():
+        tracker = "not running, the supervisor is starting or waiting to restart it"
+    else:
+        tracker = "not running"
+
+    last = None
+    try:
+        if (config.data_dir / DB_FILE_NAME).exists():
+            database = open_database(config.data_dir)
+            with database.connect() as connection:
+                last = last_interval(connection)
+            database.dispose()
+    except DATABASE_ERRORS as error:
+        print(f"Cannot read the database: {database_error_text(error)}", file=sys.stderr)
+        return 1
+    interval = "nothing recorded yet"
+    if last:
+        start, end, status = last
+        interval = f"{start.astimezone():%Y-%m-%d %H:%M:%S} - {end.astimezone():%H:%M:%S}, {status}"
+        if status == "open":
+            interval += " (end of the last checkpoint)"
+
+    print(f"Tracker        {tracker}")
+    print(f"Last interval  {interval}")
+    print(f"Autostart      {_autostart_text()}")
+    return 0
+
+
+def _autostart_text() -> str:
+    try:
+        task = autostart.read_task()
+    except Exception as error:
+        return f"unknown, Task Scheduler cannot be read ({type(error).__name__})"
+    if task is None:
+        return "not installed"
+    text = "installed" if task.enabled else "installed but disabled"
+    if task.missing:
+        missing = "".join(f"\n  missing: {path}" for path in task.missing)
+        return f"{text}, but it cannot start. Run scripts\\install_autostart.ps1 again.{missing}"
+    return text
 
 
 def print_summary(config: Config, day: date) -> int:

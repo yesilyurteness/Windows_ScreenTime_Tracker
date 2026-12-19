@@ -445,7 +445,7 @@ def test_probe_prints_raw_samples_until_ctrl_c(script, capsys, caplog):
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_main_returns_tracker_exit_code(monkeypatch, exit_code):
     monkeypatch.setattr(run, "setup_logging", lambda log_dir, verbose: None)
-    monkeypatch.setattr(run, "run_tracker", lambda config: exit_code)
+    monkeypatch.setattr(run, "run_tracker", lambda config, stop: exit_code)
     assert run.main([]) == exit_code
 
 
@@ -458,7 +458,24 @@ def test_main_probe_does_not_start_tracker(monkeypatch):
 def test_main_passes_verbose_to_logging(monkeypatch):
     seen = []
     monkeypatch.setattr(run, "setup_logging", lambda log_dir, verbose: seen.append(verbose))
-    monkeypatch.setattr(run, "run_tracker", lambda config: 0)
+    monkeypatch.setattr(run, "run_tracker", lambda config, stop: 0)
     run.main([])
     run.main(["--verbose"])
     assert seen == [False, True]
+
+
+def test_stop_signal_closes_the_open_interval_and_returns_zero(
+    script, config, stored, caplog
+):
+    script(["chrome.exe"] * 10)
+    answers = iter([False, False, False, True])
+    assert engine.run_tracker(config, lambda: next(answers)) == 0
+    assert stored() == [("chrome.exe", "active", 3.0, "closed")]
+    assert "Tracker stopped by --stop" in caplog.text
+
+
+def test_lock_that_arrives_with_the_stop_signal_is_kept(script, config, stored_events):
+    script(["chrome.exe"] * 10, events=[(1.5, "lock", "wts")])
+    answers = iter([False, False, True])
+    assert engine.run_tracker(config, lambda: next(answers)) == 0
+    assert [event[0] for event in stored_events()] == ["lock"]
