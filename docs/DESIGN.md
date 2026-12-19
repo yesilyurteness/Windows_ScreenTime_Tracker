@@ -49,7 +49,8 @@ on numbers that align (tables, axes, stat rows), not on the hero number.
 | border | `#E2E5EA` | `#272C35` |
 | track (control bg, bar track) | `#ECEEF2` | `#232832` |
 | hover | `#EEF0F3` | `#222731` |
-| selected segment / active nav | `#FFFFFF` / `#E7EAEE` | `#323844` / `#232832` |
+| selected segment / active nav | `#FFFFFF` / `#E7EAEE` | `#E8EBF0` / `#232832` |
+| text of the selected segment | `#151A22` | `#151A22` |
 | grid line | `#E7E9ED` | `#272C35` |
 | axis / baseline | `#B9BEC7` | `#4A515D` |
 | status good (icon only) | `#00873C` | `#53C556` |
@@ -126,7 +127,9 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
    category legend above, y axis 0/15/30/45/60 min with hairline grid, 2px gap
    between stacked segments, only the top segment rounded.
    **Week: "Active and idle time this week"**: two bars per day (active, idle),
-   y axis 0–10 h with hairline grid.
+   hairline grid. The y axis ends at the lowest of 2, 4, 6, 8, 10, 12, 16 and
+   24 h that fits the longest day. Days without a record have no bar and show
+   "–" in the table.
 7. **Categories** and **Most used** (two cards side by side, wrap on narrow
    screens). Titles name the scope ("Categories today" / "Categories this
    week"). Most used is a table: App (name + exe), Category (colour chip +
@@ -139,8 +142,9 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
 - Range control 7 / 30 / 90 days next to the title.
 - Stat tiles: Total active (with change vs previous period), Daily average,
   Tracked %, Busiest day, Idle share.
-- **Active time per day**: one bar per day (Active blue), y axis 0–10 h,
-  solid average line in ink colour with a label "Average 6h 05m".
+- **Active time per day**: one bar per day (Active blue). Y axis and days
+  without a record as in the weekly chart; such days do not count in the average.
+  Solid average line in ink colour with a label "Average 6h 05m".
 - **Last 7 days**: table – Day (weekday + date), a proportional bar, Active.
 
 ## Page: System history

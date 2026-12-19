@@ -4,7 +4,6 @@ Plotly is not used, because its marks cannot get the keyboard focus. The functio
 text and do not need Streamlit.
 """
 
-import math
 from collections.abc import Iterable
 from datetime import date, datetime
 from html import escape
@@ -14,13 +13,17 @@ from app.analytics.categories import CATEGORIES
 from app.dashboard.localization import Locale
 
 _HOUR_HEIGHT = 168  # Pixels for 60 minutes.
-_WEEK_HEIGHT = 200
-_MIN_WEEK_HOURS = 10
+_DAY_HEIGHT = 200  # Pixels of the charts with the totals of days.
+_AXIS_HOURS = (2, 4, 6, 8, 10, 12, 16, 24)
+_AXIS_STEPS = (1, 2, 3, 4, 6)
+_MAX_STEPS = 5
 _GAP = 2
 _TOP_CATEGORIES = 3
 
 Hours = list[dict[str, float]]
-WeekRow = tuple[date, float, float]  # Day, active seconds and idle seconds.
+# Day, active seconds and idle seconds. None for a day without a record.
+WeekRow = tuple[date, float | None, float | None]
+DayRow = tuple[date, float | None]  # Day and active seconds.
 
 
 def category_color(category: str) -> str:
@@ -140,40 +143,54 @@ def hour_table(hours: Hours, locale: Locale) -> str:
     )
 
 
+# Hours per day
+
+
+def axis_hours(longest_seconds: float) -> range:
+    """The hours on the axis, from 0 to the lowest limit that the longest day fits under."""
+    top = next((hours for hours in _AXIS_HOURS if longest_seconds <= hours * 3600), 24)
+    step = next(step for step in _AXIS_STEPS if top % step == 0 and top // step <= _MAX_STEPS)
+    return range(0, top + 1, step)
+
+
+def _day_height(seconds: float, top: int) -> float:
+    """In pixels. Only a day with 25 hours could be longer than the axis."""
+    return min(_DAY_HEIGHT, max(1, seconds / (top * 3600) * _DAY_HEIGHT))
+
+
+def _hour_ticks(hours: range, locale: Locale) -> list[tuple[float, str]]:
+    top = hours[-1]
+    lower = [(hour / top, str(hour)) for hour in hours[:-1]]
+    return [*lower, (1, f"{top} {locale.text('hours_unit')}")]
+
+
 # Active and idle time of a week
 
 
-def week_axis_hours(longest_seconds: float) -> int:
-    return max(_MIN_WEEK_HOURS, math.ceil(longest_seconds / 7200) * 2)
-
-
 def week_chart(rows: list[WeekRow], locale: Locale) -> str:
-    top = week_axis_hours(max(max(active, idle) for _, active, idle in rows))
+    axis = axis_hours(max(max(active or 0, idle or 0) for _, active, idle in rows))
     active_name, idle_name = locale.text("state_active"), locale.text("state_idle")
     bars = []
     for index, (day, active, idle) in enumerate(rows):
         segments = [
             _segment(
-                f"width:{width}%;height:{max(1, seconds / (top * 3600) * _WEEK_HEIGHT):.1f}px;"
+                f"width:{width}%;height:{_day_height(seconds, axis[-1]):.1f}px;"
                 + _state_color(state),
                 is_top=True,
             )
             for state, seconds, width in (("active", active, 40), ("idle", idle, 20))
             if seconds
         ]
-        text = (
-            f"{locale.weekday(day)}: {active_name} {locale.duration(active)}, "
-            f"{idle_name} {locale.duration(idle)}"
-        )
-        bars.append(_mark(text, _side((index + 0.5) / len(rows) * 100), "", "".join(segments)))
+        text = locale.text("state_none")
+        if active is not None:
+            text = f"{active_name} {locale.duration(active)}, {idle_name} {locale.duration(idle)}"
+        side = _side((index + 0.5) / len(rows) * 100)
+        bars.append(_mark(f"{locale.weekday(day)}: {text}", side, "", "".join(segments)))
     return _plot(
         bars,
         "stt-week",
-        _WEEK_HEIGHT,
-        [
-            *((hours / top, str(hours)) for hours in range(0, top, 2)),
-            (1, f"{top} {locale.text('hours_unit')}"),
-        ],
+        _DAY_HEIGHT,
+        _hour_ticks(axis, locale),
         [locale.weekday(day) for day, _, _ in rows],
         f"{active_name}, {idle_name}",
     )
@@ -194,6 +211,64 @@ def week_table(rows: list[WeekRow], today: date, locale: Locale) -> str:
             for day, active, idle in rows
         ],
         value_columns=2,
+    )
+
+
+# Active time of 7, 30 or 90 days
+
+
+def trend_chart(rows: list[DayRow], average: float, today: date, locale: Locale) -> str:
+    axis = axis_hours(max(active or 0 for _, active in rows))
+    bars = []
+    for index, (day, active) in enumerate(rows):
+        bar = ""
+        if active:
+            height = _day_height(active, axis[-1])
+            bar = _segment(f"height:{height:.1f}px;{_state_color('active')}", is_top=True)
+        text = locale.text("state_none") if active is None else locale.duration(active)
+        side = _side((index + 0.5) / len(rows) * 100)
+        bars.append(_mark(f"{locale.short_day(day, today)}: {text}", side, "", bar))
+    line = escape(locale.text("average", duration=locale.duration(average)))
+    return _plot(
+        bars,
+        f"stt-trend stt-trend-{len(rows)}",
+        _DAY_HEIGHT,
+        _hour_ticks(axis, locale),
+        [locale.plain_day(rows[0][0], today), locale.plain_day(rows[-1][0], today)],
+        locale.text("per_day"),
+        f'<div class="stt-average" aria-hidden="true" '
+        f'style="bottom:{average / (axis[-1] * 3600):.2%}"><span>{line}</span></div>',
+    )
+
+
+def trend_table(rows: list[DayRow], today: date, locale: Locale) -> str:
+    """The newest day first. Long tables scroll, so they can get the keyboard focus."""
+    content = table(
+        _columns(locale, "day", "active"),
+        [(locale.short_day(day, today), locale.duration(active)) for day, active in reversed(rows)],
+    )
+    name = escape(locale.text("per_day"))
+    return f'<div class="stt-tall" tabindex="0" role="region" aria-label="{name}">{content}</div>'
+
+
+def recent_table(rows: list[DayRow], today: date, locale: Locale) -> str:
+    """The newest day first, each with a bar in proportion to the longest day."""
+    longest = max(active or 0 for _, active in rows) or 1
+    day_name, share, active_name = map(escape, _columns(locale, "day", "share", "active"))
+    body = "".join(
+        f'<tr><th scope="row">{escape(locale.weekday(day))}'
+        f'<small class="stt-num">{escape(locale.plain_day(day, today))}</small></th>'
+        f'<td><div class="stt-bar" aria-hidden="true"><div style="width:'
+        f'{(active or 0) / longest:.1%};{_state_color("active")}"></div></div></td>'
+        f'<td class="stt-value">{escape(locale.duration(active))}</td></tr>'
+        for day, active in reversed(rows)
+    )
+    return (
+        '<div class="stt-scroll"><table class="stt-table stt-recent"><thead><tr>'
+        f'<th scope="col">{day_name}</th>'
+        f'<th scope="col"><span class="stt-hidden">{share}</span></th>'
+        f'<th scope="col" class="stt-value">{active_name}</th></tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
     )
 
 
@@ -266,6 +341,7 @@ def _plot(
     ticks: list[tuple[float, str]],
     labels: list[str],
     name: str,
+    overlay: str = "",
 ) -> str:
     """ticks: (share of the height, text), beginning with the base line."""
     axis = "".join(f'<span style="bottom:{at:.2%}">{text}</span>' for at, text in ticks)
@@ -276,7 +352,7 @@ def _plot(
         f'<div class="stt-axis stt-num" aria-hidden="true">{axis}</div>'
         f'<div class="stt-area"><div aria-hidden="true">{grid}</div>'
         f'<div class="stt-bars {layout}" role="group" aria-label="{escape(name)}">'
-        f"{''.join(bars)}</div></div></div>"
+        f"{''.join(bars)}</div>{overlay}</div></div>"
         f'<div class="stt-labels stt-num {layout}" aria-hidden="true">{below}</div>'
     )
 

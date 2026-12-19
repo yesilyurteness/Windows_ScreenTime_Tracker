@@ -16,7 +16,28 @@ _SYSTEM_CATEGORIES = {name.lower(): SYSTEM for name in SYSTEM_PROCESSES}
 
 
 class CategoryError(Exception):
-    """The category file cannot be read or contains invalid values."""
+    """The category file cannot be read or contains invalid values.
+
+    The dashboard has a text for every code, with the values filled in.
+    """
+
+    def __init__(self, code: str, **values: object) -> None:
+        super().__init__(code)
+        self.code = code
+        self.values = values
+
+
+@dataclass(frozen=True)
+class CategoryProblem:
+    """Why a file was ignored."""
+
+    file: str
+    code: str
+    values: dict[str, object] = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        """For the log, which contains no process names. The values are therefore left out."""
+        return f"{self.file}: {self.code.replace('_', ' ')}"
 
 
 @dataclass(frozen=True)
@@ -34,8 +55,10 @@ class CategoryMap:
         return self.names.get(process.lower()) or process.removesuffix(".exe")
 
 
-def load_categories(defaults: Path, user_file: Path | None) -> tuple[CategoryMap, str | None]:
-    """Return the mapping and, if a file was ignored, the reason.
+def load_categories(
+    defaults: Path, user_file: Path | None
+) -> tuple[CategoryMap, tuple[CategoryProblem, ...]]:
+    """Return the mapping and the reason for each file that was ignored.
 
     The entries of the user file are added to the default ones and win over them.
     """
@@ -47,37 +70,40 @@ def load_categories(defaults: Path, user_file: Path | None) -> tuple[CategoryMap
         try:
             added = _read(path)
         except CategoryError as error:
-            problems.append(f"{path.name}: {error}")
+            problems.append(CategoryProblem(path.name, error.code, error.values))
             continue
         mapping = CategoryMap(
             mapping.categories | added.categories, mapping.names | added.names
         )
-    return mapping, "\n".join(problems) or None
+    return mapping, tuple(problems)
 
 
 def parse_categories(raw: object) -> CategoryMap:
     if raw is None:  # An empty file, or one with comments only.
         return CategoryMap()
-    if not isinstance(raw, dict) or not set(raw) <= {"categories", "names"}:
-        found = f", found {', '.join(map(str, raw))}" if isinstance(raw, dict) else ""
-        raise CategoryError(f"only the sections categories and names are allowed{found}")
+    if not isinstance(raw, dict):
+        raise CategoryError("no_sections")
+    if unknown := [str(key) for key in raw if key not in ("categories", "names")]:
+        raise CategoryError("unknown_section", found=", ".join(unknown))
 
     categories: dict[str, str] = {}
     for category, processes in _section(raw, "categories").items():
         if category not in CATEGORIES:
-            raise CategoryError(f"unknown category {category!r}, use {', '.join(CATEGORIES)}")
+            raise CategoryError(
+                "unknown_category", category=category, allowed=", ".join(CATEGORIES)
+            )
         if not isinstance(processes, list | None):
-            raise CategoryError(f"{category} must be a list of process names")
+            raise CategoryError("not_a_list", category=category)
         for process in processes or []:
             if not isinstance(process, str):
-                raise CategoryError(f"{process!r} in {category} is not a process name")
+                raise CategoryError("not_a_process_name", value=process, category=category)
             if categories.setdefault(process.lower(), category) != category:
-                raise CategoryError(f"{process} is in more than one category")
+                raise CategoryError("duplicate_process", process=process)
 
     names = {}
     for process, name in _section(raw, "names").items():
         if not (isinstance(process, str) and isinstance(name, str)):
-            raise CategoryError(f"the name of {process} must be text")
+            raise CategoryError("name_is_not_text", process=process)
         names[process.lower()] = name
     return CategoryMap(categories, names)
 
@@ -87,7 +113,7 @@ def _section(raw: dict, key: str) -> dict:
     if section is None:
         return {}
     if not isinstance(section, dict):
-        raise CategoryError(f"{key} must contain entries such as 'name: value'")
+        raise CategoryError("no_entries", section=key)
     return section
 
 
@@ -95,10 +121,11 @@ def _read(path: Path) -> CategoryMap:
     try:
         return parse_categories(yaml.safe_load(path.read_text(encoding="utf-8-sig")))
     except OSError as error:
-        raise CategoryError(f"cannot be read ({error.strerror})") from error
+        raise CategoryError("cannot_be_read", number=error.errno) from error
     except UnicodeDecodeError as error:
-        raise CategoryError("is not saved as UTF-8") from error
+        raise CategoryError("not_utf_8") from error
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
-        where = f" (line {mark.line + 1})" if mark else ""
-        raise CategoryError(f"is not valid YAML{where}") from error
+        if mark is None:
+            raise CategoryError("not_yaml") from error
+        raise CategoryError("not_yaml_in_line", line=mark.line + 1) from error

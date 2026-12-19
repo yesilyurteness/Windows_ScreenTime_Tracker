@@ -4,13 +4,14 @@ The database is opened read-only. Only the settings file and an empty category f
 ever written.
 """
 
+import logging
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import streamlit as st
 
-from app.analytics.categories import CategoryMap, load_categories
+from app.analytics.categories import CategoryMap, CategoryProblem, load_categories
 from app.analytics.sessions import History, build_history
 from app.dashboard.localization import Locale
 from app.dashboard.settings import Settings, load_settings, save_settings
@@ -25,6 +26,8 @@ CONFIG_PATH = PROJECT_DIR / "config.yaml"
 DEFAULT_CATEGORIES_PATH = PROJECT_DIR / "config" / "categories.yaml"
 CATEGORIES_FILE_NAME = "categories.yaml"
 CACHE_SECONDS = 15
+
+logger = logging.getLogger(__name__)
 
 _UNSAVED = "unsaved_settings"
 _CATEGORIES_TEMPLATE = """\
@@ -49,7 +52,7 @@ class Context:
     settings: Settings
     locale: Locale
     categories: CategoryMap
-    categories_problem: str | None
+    category_problems: tuple[CategoryProblem, ...]
 
     @property
     def settings_unsaved(self) -> bool:
@@ -61,10 +64,23 @@ def load_context() -> Context:
     config = load_config(CONFIG_PATH)
     settings = st.session_state.get(_UNSAVED) or load_settings(config.data_dir)
     user_file = config.data_dir / CATEGORIES_FILE_NAME
-    categories, problem = load_categories(
+    categories, problems = load_categories(
         DEFAULT_CATEGORIES_PATH, user_file if user_file.exists() else None
     )
-    return Context(config, settings, Locale(settings.language), categories, problem)
+    _log_new_problems(problems)
+    return Context(config, settings, Locale(settings.language), categories, problems)
+
+
+_logged: tuple[CategoryProblem, ...] = ()
+
+
+def _log_new_problems(problems: tuple[CategoryProblem, ...]) -> None:
+    """Every click runs the page again, so the same problem is logged only once."""
+    global _logged
+    if problems != _logged:
+        for problem in problems:
+            logger.warning("Category file ignored: %s", problem)
+        _logged = problems
 
 
 def change_settings(context: Context, **changes: str) -> None:

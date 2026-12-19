@@ -168,12 +168,26 @@ def test_week_chart_has_a_table(recorded):
     app = open_app(date=str(PAST_DAY), view="week")
     check(app.button(key="table_week").click().run())
     assert "Tue 6 Jan" in html(app)
+    assert html(app).count(">–<") == 11  # Five days with two columns, and the other apps.
 
 
 def test_damaged_category_file_is_reported(recorded):
     (recorded.data_dir / "categories.yaml").write_text("categories: {Games: [a.exe]}")
     page = html(open_app(date=str(PAST_DAY)))
     assert "Games" in page and "Visual Studio Code" in page
+
+
+def test_category_problem_is_translated_on_the_page_and_logged_once(
+    recorded, monkeypatch, caplog
+):
+    monkeypatch.setattr(data, "_logged", ())
+    (recorded.data_dir / "categories.yaml").write_text("categories: {Deneme: [a.exe]}")
+    save_settings(recorded.data_dir, Settings("tr", "light"))
+    app = open_app(date=str(PAST_DAY))
+    assert "bilinmeyen kategori" in html(app) and "unknown category" not in html(app)
+    check(app.run())
+    messages = [record.getMessage() for record in caplog.records if record.name == data.__name__]
+    assert messages == ["Category file ignored: categories.yaml: unknown category"]
 
 
 def test_unreadable_database_is_reported(config):
@@ -207,13 +221,17 @@ def test_dashboard_never_changes_the_database(recorded):
 
 def coming_soon_page():
     from app.dashboard.data import load_context
-    from app.dashboard.pages import coming_soon
+    from app.dashboard.views import coming_soon
 
-    coming_soon.render(load_context(), "nav_reports")
+    coming_soon.render(load_context(), "nav_system")
 
 
 @pytest.mark.parametrize(
-    ("language", "texts"), [("en", ["Reports", "Coming soon"]), ("tr", ["Raporlar", "Yakında"])]
+    ("language", "texts"),
+    [
+        ("en", ["System history", "Coming soon"]),
+        ("tr", ["Sistem geçmişi", "Yakında"]),
+    ]
 )
 def test_planned_pages_show_that_they_are_coming(recorded, language, texts):
     """AppTest can only switch to pages that are files, so the page is rendered alone."""
@@ -222,7 +240,93 @@ def test_planned_pages_show_that_they_are_coming(recorded, language, texts):
     assert all(text in page for text in texts)
 
 
+def reports_page():
+    from app.dashboard.data import load_context
+    from app.dashboard.views import reports
+
+    reports.render(load_context(), opened=False)
+
+
+def open_reports(config, language="en", **query):
+    save_settings(config.data_dir, Settings(language, "light"))
+    app = AppTest.from_function(reports_page, default_timeout=30)
+    for key, value in query.items():
+        app.query_params[key] = value
+    return check(app.run())
+
+
+@pytest.fixture
+def recent(config):
+    """Two hours today and one hour ten days ago."""
+    engine = open_database(config.data_dir)
+    with engine.begin() as connection:
+        for days, hours in ((0, 2), (10, 1)):
+            start = datetime.combine(date.today() - timedelta(days=days), time()).astimezone()
+            end = start + timedelta(hours=hours)
+            repository.add_closed_interval(connection, Interval("a.exe", "active", start, end))
+    engine.dispose()
+    return config
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [
+        ("en", ["Reports", "Nothing recorded in this period"]),
+        ("tr", ["Raporlar", "Bu dönem için kayıt yok"]),
+    ],
+)
+def test_reports_without_data(config, language, texts):
+    page = html(open_reports(config, language))
+    assert all(text in page for text in texts)
+    assert "stt-trend" not in page
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [
+        ("en", ["3h 00m", "Days with records: 2 of 30", "Average 1h 30m", ": No record"]),
+        ("tr", ["3 sa 00 dk", "Kaydı olan gün: 2 / 30", "Ortalama 1 sa 30 dk", ": Kayıt yok"]),
+    ],
+)
+def test_reports_with_data(recent, language, texts):
+    page = html(open_reports(recent, language))
+    assert all(text in page for text in texts)
+    assert page.count('class="stt-mark') == 30
+
+
+def test_reports_range_is_in_the_address(recent):
+    app = open_reports(recent, range="7")
+    assert "Days with records: 1 of 7" in html(app)
+    assert "+100% against the previous 7 days" in html(app)
+    check(app.segmented_control(key="range").set_value(90).run())
+    assert app.query_params["range"] == "90"
+    assert html(app).count('class="stt-mark') == 90
+    assert "No active time in the previous 90 days" in html(app)
+
+
+def test_reports_with_an_invalid_range_shows_30_days(recent):
+    assert "2 of 30" in html(open_reports(recent, range="8"))
+
+
+def test_reports_chart_has_a_table(recent):
+    app = open_reports(recent, range="7")
+    check(app.button(key="table_trend").click().run())
+    assert "stt-mark" not in html(app)
+    assert html(app).count(">–<") >= 12  # Six days without a record in both tables.
+
+
+def test_reports_with_an_unreadable_database(config):
+    config.data_dir.mkdir()
+    (config.data_dir / DB_FILE_NAME).write_bytes(b"not a database" * 100)
+    assert "The database cannot be read" in html(open_reports(config))
+
+
+def test_there_is_no_pages_folder():
+    """Streamlit would offer its files as pages and report ours as "not found" on a direct visit."""
+    assert not (MAIN.parent / "pages").exists()
+
+
 def test_pages_have_no_streamlit_icon():
     """Streamlit would download it from fonts.gstatic.com as the icon of the browser tab."""
-    sources = [MAIN, *(MAIN.parent / "pages").glob("*.py")]
+    sources = [MAIN, *(MAIN.parent / "views").glob("*.py")]
     assert not any(":material/" in path.read_text(encoding="utf-8") for path in sources)

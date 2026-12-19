@@ -51,6 +51,19 @@ def summary(label: str, hero: str, stats: list[tuple[str, str]], locale: Locale)
     )
 
 
+def stat_tiles(tiles: list[tuple[str, str, str]], locale: Locale) -> str:
+    """tiles: (name, value, note)."""
+    items = "".join(
+        f"<div><dt>{escape(name)}</dt><dd>{escape(value)}</dd>"
+        f'<dd class="stt-note">{escape(note)}</dd></div>'
+        for name, value, note in tiles
+    )
+    return (
+        f'<section aria-label="{escape(locale.text("summary"))}">'
+        f'<dl class="stt-tiles">{items}</dl></section>'
+    )
+
+
 def app_table(
     rows: list[tuple[str, str, str, float]],
     system_seconds: float,

@@ -45,6 +45,12 @@ class DaySummary:
     estimated_count: int = 0
     open_count: int = 0
 
+    @property
+    def has_record(self) -> bool:
+        return bool(
+            self.active_seconds + self.idle_seconds + self.passive_seconds + self.locked_seconds
+        )
+
 
 def summarize_day(
     intervals: Iterable[Interval], start_utc: datetime, end_utc: datetime

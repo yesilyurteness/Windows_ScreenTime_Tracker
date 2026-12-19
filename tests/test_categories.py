@@ -8,6 +8,7 @@ from app.analytics.categories import (
     SYSTEM,
     CategoryError,
     CategoryMap,
+    CategoryProblem,
     load_categories,
     parse_categories,
 )
@@ -21,8 +22,8 @@ def test_fixed_order():
 
 
 def test_shipped_file_is_valid():
-    mapping, problem = load_categories(DEFAULTS, None)
-    assert problem is None
+    mapping, problems = load_categories(DEFAULTS, None)
+    assert not problems
     assert mapping.category_of("Code.exe") == "Development"
     assert mapping.category_of("chrome.exe") == "Browser"
     assert mapping.category_of("claude.exe") == "Chat and AI"
@@ -51,8 +52,8 @@ def test_user_file_wins(tmp_path):
     user.write_text(
         "categories:\n  Media: [CHROME.exe]\nnames:\n  chrome.exe: Films\n", encoding="utf-8"
     )
-    mapping, problem = load_categories(DEFAULTS, user)
-    assert problem is None
+    mapping, problems = load_categories(DEFAULTS, user)
+    assert not problems
     assert mapping.category_of("chrome.exe") == "Media"
     assert mapping.name_of("chrome.exe") == "Films"
     assert mapping.category_of("Code.exe") == "Development"
@@ -62,41 +63,59 @@ def test_user_file_wins(tmp_path):
 def test_empty_user_file_is_fine(tmp_path, text):
     user = tmp_path / "categories.yaml"
     user.write_text(text, encoding="utf-8")
-    mapping, problem = load_categories(DEFAULTS, user)
-    assert problem is None
+    mapping, problems = load_categories(DEFAULTS, user)
+    assert not problems
     assert mapping.category_of("Code.exe") == "Development"
 
 
 @pytest.mark.parametrize(
-    ("text", "message"),
+    ("text", "code", "values"),
     [
-        ("categories: [", "not valid YAML"),
-        ("- Code.exe", "categories"),
-        ("category: {}", "category"),
-        ("categories: {Games: [a.exe]}", "Games"),
-        ("categories: {Media: a.exe}", "Media"),
-        ("categories: {Media: [12]}", "12"),
-        ("categories: {Media: [a.exe], Browser: [A.EXE]}", "A.EXE"),
-        ("names: {a.exe: 5}", "a.exe"),
+        ("categories: [", "not_yaml_in_line", {"line": 1}),
+        ("- Code.exe", "no_sections", {}),
+        ("category: {}", "unknown_section", {"found": "category"}),
+        (
+            "categories: {Games: [a.exe]}",
+            "unknown_category",
+            {"category": "Games", "allowed": ", ".join(CATEGORIES)},
+        ),
+        ("categories: [a.exe]", "no_entries", {"section": "categories"}),
+        ("categories: {Media: a.exe}", "not_a_list", {"category": "Media"}),
+        (
+            "categories: {Media: [12]}",
+            "not_a_process_name",
+            {"value": 12, "category": "Media"},
+        ),
+        (
+            "categories: {Media: [a.exe], Browser: [A.EXE]}",
+            "duplicate_process",
+            {"process": "A.EXE"},
+        ),
+        ("names: {a.exe: 5}", "name_is_not_text", {"process": "a.exe"}),
     ],
 )
-def test_faulty_user_file_is_explained_and_ignored(tmp_path, text, message):
+def test_faulty_user_file_is_explained_and_ignored(tmp_path, text, code, values):
     user = tmp_path / "categories.yaml"
     user.write_text(text, encoding="utf-8")
-    mapping, problem = load_categories(DEFAULTS, user)
-    assert message in problem
+    mapping, problems = load_categories(DEFAULTS, user)
+    assert problems == (CategoryProblem("categories.yaml", code, values),)
     assert mapping.category_of("Code.exe") == "Development"
 
 
 def test_user_file_in_another_encoding(tmp_path):
     user = tmp_path / "categories.yaml"
     user.write_bytes("names: {a.exe: Müzik}".encode("cp1254"))
-    assert "UTF-8" in load_categories(DEFAULTS, user)[1]
+    assert load_categories(DEFAULTS, user)[1][0].code == "not_utf_8"
+
+
+def test_log_text_is_english_and_without_process_names():
+    problem = CategoryProblem("categories.yaml", "duplicate_process", {"process": "a.exe"})
+    assert str(problem) == "categories.yaml: duplicate process"
 
 
 def test_missing_default_file_still_works(tmp_path):
-    mapping, problem = load_categories(tmp_path / "missing.yaml", None)
-    assert problem
+    mapping, problems = load_categories(tmp_path / "missing.yaml", None)
+    assert [problem.code for problem in problems] == ["cannot_be_read"]
     assert mapping.category_of("LockApp.exe") == SYSTEM
 
 

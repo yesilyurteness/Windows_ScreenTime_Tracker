@@ -17,6 +17,7 @@ TOKENS = {
         "track": "#ECEEF2",
         "hover": "#EEF0F3",
         "selected": "#FFFFFF",
+        "selected-ink": "#151A22",
         "nav-active": "#E7EAEE",
         "grid": "#E7E9ED",
         "axis": "#B9BEC7",
@@ -44,7 +45,8 @@ TOKENS = {
         "border": "#272C35",
         "track": "#232832",
         "hover": "#222731",
-        "selected": "#323844",
+        "selected": "#E8EBF0",
+        "selected-ink": "#151A22",
         "nav-active": "#232832",
         "grid": "#272C35",
         "axis": "#4A515D",
@@ -103,7 +105,8 @@ _CSS = """
 
 /* Focus and hover */
 .stMain:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-.stApp a:focus-visible, .stApp button:focus-visible, .stt-mark:focus-visible {
+.stApp a:focus-visible, .stApp button:focus-visible, .stt-mark:focus-visible,
+.stt-tall:focus-visible {
   outline: 2px solid var(--ink) !important; outline-offset: 2px; box-shadow: none !important; }
 .stApp button:hover:enabled, [data-testid="stSidebarNavLink"]:hover {
   background: var(--hover) !important; }
@@ -149,7 +152,7 @@ _CSS = """
   background: transparent; color: var(--muted); }
 .stApp .stButtonGroup button p { font-size: 14px; font-weight: 600; }
 .stApp .stButtonGroup button[aria-checked="true"] { background: var(--selected) !important;
-  color: var(--ink); }
+  color: var(--selected-ink); }
 .st-key-header { gap: 12px 16px; }
 .st-key-header > *, .st-key-controls > *, .st-key-date > * { flex: 0 0 auto; width: auto; }
 .st-key-header > :last-child { flex-shrink: 1; }
@@ -185,6 +188,14 @@ _CSS = """
 .stApp .stt-summary dl { display: flex; flex-wrap: wrap; gap: 28px; margin: 0; padding: 0; }
 .stt-summary dt { font-size: 13px; font-weight: 400; color: var(--muted); }
 .stt-summary dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; }
+
+.stApp .stt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px; margin: 0; padding: 0; }
+.stt-tiles > div { padding: 16px 18px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); }
+.stt-tiles dt { font-size: 14px; font-weight: 400; color: var(--muted); }
+.stt-tiles dd { margin: 4px 0 0; font-size: 24px; font-weight: 700; }
+.stApp .stt-tiles .stt-note { margin-top: 4px; font-weight: 400; }
 
 /* Cards */
 [class*="st-key-card_"] { padding: 20px 24px; border: 1px solid var(--border);
@@ -240,6 +251,17 @@ _CSS = """
 .stt-labels span { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 .stt-labels.stt-week { font-size: 13px; text-align: center; }
 .stt-week { gap: 12px; }
+.stt-trend .stt-mark { align-items: flex-end; justify-content: center; }
+.stt-trend .stt-seg { width: 100%; max-width: 28px; }
+.stt-trend-7 { gap: 16px; }
+.stt-trend-90 { gap: 2px; }
+.stt-labels.stt-trend { justify-content: space-between; font-size: 13px; }
+.stt-labels.stt-trend span { flex: none; }
+.stt-average { position: absolute; left: 0; right: 0; transform: translateY(50%);
+  border-top: 2px solid var(--ink); pointer-events: none; }
+.stt-average span { position: absolute; right: 0; bottom: 5px; padding: 2px 8px;
+  border-radius: 4px; background: var(--card); color: var(--ink); font-size: 13px;
+  font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stt-share { margin-bottom: 14px; font-size: 15px; }
 .stt-share > div:first-child { display: flex; justify-content: space-between;
   margin-bottom: 6px; }
@@ -259,6 +281,12 @@ _CSS = """
 .stApp .stt-table tbody tr:last-child > * { border-bottom: 0; }
 .stApp .stt-table .stt-value { text-align: right; font-variant-numeric: tabular-nums; }
 .stApp .stt-table tbody .stt-value { font-weight: 600; }
+.stt-tall { max-height: 360px; overflow: auto; }
+.stt-recent th:first-child { width: 22%; }
+.stt-recent th:last-child { width: 18%; }
+.stt-recent .stt-bar { height: 8px; border-radius: 4px; }
+.stt-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
 .stt-table small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 """
 

@@ -14,18 +14,26 @@ from app.analytics.activity import (
     period_usage,
     week_days,
 )
-from app.analytics.sessions import DayReport, off_periods, report_day
+from app.analytics.sessions import off_periods, report_day
+from app.analytics.trends import average_active, summarize_days
 from app.analytics.usage import summarize_day
 from app.dashboard import charts, components, data
 from app.dashboard.data import Context
-from app.dashboard.layout import chart_card, problems, setting_controls, show, title
+from app.dashboard.layout import (
+    chart_card,
+    empty,
+    hint,
+    problems,
+    setting_controls,
+    show,
+    title,
+)
 from app.database.connection import DATABASE_ERRORS, database_error_text
 from app.tracker.instance import is_running
 from app.tracker.intervals import OPEN, Interval
 from app.utils.time_utils import local_day_bounds, utc_now
 
 START_COMMAND = r"scripts\start_tracker.ps1"
-STATUS_COMMAND = r".venv\Scripts\python run.py --status"
 
 _DAY = "screen_time_day"  # Survives a visit to another page.
 
@@ -145,19 +153,13 @@ def _stopped_banner(context: Context, today: date) -> None:
     show(context, components.banner(locale.text("stopped_title"), body, START_COMMAND))
 
 
-def _empty(context: Context, key: str, is_current: bool) -> None:
-    locale = context.locale
-    guidance = locale.text("empty_current" if is_current else "empty_past")
-    show(context, components.empty_state(locale.text(key), guidance, STATUS_COMMAND))
-
-
 def _day(context: Context, day: date, today: date, running: bool) -> None:
     locale = context.locale
     start, end = local_day_bounds(day)
     intervals = data.read_period(context.config, day, day)
     summary = summarize_day(intervals, start, end)
-    if not _total(summary):
-        _empty(context, "empty_day", day == today)
+    if not summary.has_record:
+        empty(context, "empty_day", day == today)
         return
 
     history = data.read_history(context.config, day)
@@ -172,7 +174,12 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
                 (locale.text("state_idle"), locale.duration(summary.idle_seconds)),
                 (locale.text("state_locked"), locale.duration(summary.locked_seconds)),
                 (locale.text("switches"), locale.number(app_switches(intervals, start, end))),
-                (locale.text("tracked"), _tracked(context, report)),
+                (
+                    locale.text("tracked"),
+                    locale.tracked(
+                        report.covered_seconds, report.session_seconds, report.session_uncertain
+                    ),
+                ),
             ],
             locale,
         ),
@@ -197,7 +204,7 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
             locale.text("by_hour"),
             lambda: (
                 charts.category_legend((name for hour in hours for name in hour), locale)
-                + _hint(context, "hint_bar")
+                + hint(context, "hint_bar")
                 + charts.hour_chart(hours, locale)
             ),
             lambda: charts.hour_table(hours, locale),
@@ -207,7 +214,7 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
 
 def _strip(context: Context, runs: list[StateRun], day: date, estimated: int) -> str:
     locale = context.locale
-    html = _hint(context, "hint_block") + charts.state_strip(runs, *local_day_bounds(day), locale)
+    html = hint(context, "hint_block") + charts.state_strip(runs, *local_day_bounds(day), locale)
     html += charts.strip_legend(runs, locale)
     if estimated:
         note = escape(locale.text("estimated", count=estimated))
@@ -225,23 +232,15 @@ def _known_until(intervals: list[Interval], running: bool):
     return utc_now()
 
 
-def _tracked(context: Context, report: DayReport) -> str:
-    """Share of the signed-in time in which the tracker ran, as in run.py --sessions."""
-    if not report.session_seconds:
-        return "–"
-    share = report.covered_seconds / report.session_seconds
-    return context.locale.percent(share, at_most=report.session_uncertain)
-
-
 def _week(context: Context, day: date, today: date) -> None:
     locale = context.locale
     days = week_days(day)
     intervals = data.read_period(context.config, days[0], days[-1])
     bounds = [local_day_bounds(item) for item in days]
-    summaries = [summarize_day(intervals, *item) for item in bounds]
-    recorded = sum(1 for summary in summaries if _total(summary))
+    summaries = summarize_days(intervals, days)
+    average, recorded = average_active(summaries)
     if not recorded:
-        _empty(context, "empty_week", today in days)
+        empty(context, "empty_week", today in days)
         return
 
     active = sum(summary.active_seconds for summary in summaries)
@@ -254,7 +253,7 @@ def _week(context: Context, day: date, today: date) -> None:
             locale.text(f"active_{period}"),
             locale.duration(active),
             [
-                (locale.text("daily_average"), locale.duration(active / recorded)),
+                (locale.text("daily_average"), locale.duration(average)),
                 (locale.text("state_idle"), locale.duration(idle)),
                 (locale.text("switches"), locale.number(switches)),
             ],
@@ -263,6 +262,8 @@ def _week(context: Context, day: date, today: date) -> None:
     )
     rows = [
         (item, summary.active_seconds, summary.idle_seconds)
+        if summary.has_record
+        else (item, None, None)
         for item, summary in zip(days, summaries)
     ]
     chart_card(
@@ -271,7 +272,7 @@ def _week(context: Context, day: date, today: date) -> None:
         locale.text(f"bars_{period}"),
         lambda: (
             charts.week_legend(locale)
-            + _hint(context, "hint_bar")
+            + hint(context, "hint_bar")
             + charts.week_chart(rows, locale)
         ),
         lambda: charts.week_table(rows, today, locale),
@@ -310,16 +311,3 @@ def _usage_cards(
             if usage.short_count:
                 note = escape(locale.text("other_apps_note"))
                 show(context, f'<div class="stt-note">{note}</div>')
-
-
-def _hint(context: Context, key: str) -> str:
-    return f'<p class="stt-note">{escape(context.locale.text(key))}</p>'
-
-
-def _total(summary) -> float:
-    return (
-        summary.active_seconds
-        + summary.idle_seconds
-        + summary.passive_seconds
-        + summary.locked_seconds
-    )

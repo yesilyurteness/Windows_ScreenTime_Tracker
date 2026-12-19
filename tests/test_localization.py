@@ -1,9 +1,12 @@
+import re
 import string
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
-from app.analytics.categories import CATEGORIES
+from app.analytics import categories
+from app.analytics.categories import CATEGORIES, CategoryProblem
 from app.dashboard.localization import LANGUAGES, TEXTS, Locale
 
 EN, TR = Locale("en"), Locale("tr")
@@ -45,6 +48,7 @@ def test_every_category_has_a_name():
         (3599, "1h 00m", "1 sa 00 dk"),
         (59, "<1m", "<1 dk"),
         (0, "0m", "0 dk"),
+        (None, "–", "–"),  # No record is not zero.
     ],
 )
 def test_duration(seconds, english, turkish):
@@ -55,6 +59,40 @@ def test_percent_and_numbers():
     assert (EN.percent(0.09), TR.percent(0.09)) == ("9%", "%9")
     assert (EN.percent(0.654, at_most=True), TR.percent(0.654, at_most=True)) == ("≤65%", "≤%65")
     assert (EN.number(1382), TR.number(1382)) == ("1,382", "1.382")
+
+
+@pytest.mark.parametrize(
+    ("share", "english", "turkish"),
+    [(0.124, "+12%", "+%12"), (-0.05, "−5%", "−%5"), (0.001, "0%", "%0"), (-0.001, "0%", "%0")],
+)
+def test_change(share, english, turkish):
+    assert (EN.change(share), TR.change(share)) == (english, turkish)
+
+
+def test_tracked_share():
+    assert EN.tracked(50, 100, False) == "50%"
+    assert TR.tracked(50, 100, True) == "≤%50"
+    assert EN.tracked(0, 0, False) == "–"
+
+
+def test_category_problem_is_translated():
+    values = {"category": "Deneme", "allowed": "Media, Other"}
+    problem = CategoryProblem("categories.yaml", "unknown_category", values)
+    assert EN.problem(problem) == (
+        "categories.yaml: unknown category 'Deneme', use one of these: Media, Other"
+    )
+    assert TR.problem(problem) == (
+        "categories.yaml: bilinmeyen kategori 'Deneme', şunlardan birini kullan: Media, Other"
+    )
+
+
+def test_every_category_problem_has_a_text():
+    source = Path(categories.__file__).read_text(encoding="utf-8")
+    codes = set(re.findall(r'raise CategoryError\(\s*"(\w+)"', source))
+    assert len(codes) > 5
+    assert {f"problem_{code}" for code in codes} == {
+        key for key in TEXTS["en"] if key.startswith("problem_")
+    }
 
 
 def test_days():

@@ -5,7 +5,10 @@ Pages never build dates, durations or percentages themselves.
 
 from datetime import date, datetime
 
+from app.analytics.categories import CategoryProblem
 from app.dashboard.settings import LANGUAGES
+
+NO_VALUE = "–"
 
 _EN = {
     "brand": "Screen Time",
@@ -90,6 +93,35 @@ _EN = {
     "today": "Today, {date}",
     "minutes_unit": "min",
     "hours_unit": "h",
+    "problem_no_sections": "only the sections categories and names are allowed",
+    "problem_unknown_section": "only the sections categories and names are allowed, "
+    "found: {found}",
+    "problem_unknown_category": "unknown category '{category}', use one of these: {allowed}",
+    "problem_not_a_list": "'{category}' must be a list of process names",
+    "problem_not_a_process_name": "'{value}' in '{category}' is not a process name",
+    "problem_duplicate_process": "'{process}' is in more than one category",
+    "problem_name_is_not_text": "the name of '{process}' must be text",
+    "problem_no_entries": "'{section}' must contain entries such as 'name: value'",
+    "problem_cannot_be_read": "the file cannot be read (error {number})",
+    "problem_not_utf_8": "the file is not saved as UTF-8",
+    "problem_not_yaml": "the file is not valid YAML",
+    "problem_not_yaml_in_line": "the file is not valid YAML (line {line})",
+    "empty_period": "Nothing recorded in this period",
+    "period": "Period",
+    "days": "{count} days",
+    "total_active": "Total active",
+    "change": "{change} against the previous {count} days",
+    "no_change": "No active time in the previous {count} days",
+    "average_note": "Days with records: {recorded} of {count}",
+    "tracked_note": "Of signed-in time",
+    "busiest_day": "Busiest day",
+    "busiest_note": "{duration} active",
+    "idle_share": "Idle share",
+    "idle_note": "Of active and idle time",
+    "per_day": "Active time per day",
+    "average": "Average {duration}",
+    "last_7_days": "Last 7 days",
+    "column_share": "Share of the busiest day",
     "category_Development": "Development",
     "category_Browser": "Browser",
     "category_Chat and AI": "Chat and AI",
@@ -181,6 +213,36 @@ _TR = {
     "today": "Bugün, {date}",
     "minutes_unit": "dk",
     "hours_unit": "sa",
+    "problem_no_sections": "yalnızca categories ve names bölümleri kullanılabilir",
+    "problem_unknown_section": "yalnızca categories ve names bölümleri kullanılabilir, "
+    "bulunan: {found}",
+    "problem_unknown_category": "bilinmeyen kategori '{category}', şunlardan birini kullan: "
+    "{allowed}",
+    "problem_not_a_list": "'{category}' bir süreç adı listesi olmalı",
+    "problem_not_a_process_name": "'{category}' içindeki '{value}' bir süreç adı değil",
+    "problem_duplicate_process": "'{process}' birden fazla kategoride",
+    "problem_name_is_not_text": "'{process}' için verilen ad metin olmalı",
+    "problem_no_entries": "'{section}' bölümünde 'ad: değer' biçiminde girdiler olmalı",
+    "problem_cannot_be_read": "dosya okunamıyor (hata {number})",
+    "problem_not_utf_8": "dosya UTF-8 olarak kaydedilmemiş",
+    "problem_not_yaml": "dosya geçerli bir YAML değil",
+    "problem_not_yaml_in_line": "dosya geçerli bir YAML değil (satır {line})",
+    "empty_period": "Bu dönem için kayıt yok",
+    "period": "Dönem",
+    "days": "{count} gün",
+    "total_active": "Toplam aktif",
+    "change": "Önceki {count} güne göre {change}",
+    "no_change": "Önceki {count} günde aktif süre yok",
+    "average_note": "Kaydı olan gün: {recorded} / {count}",
+    "tracked_note": "Oturum açık sürenin",
+    "busiest_day": "En yoğun gün",
+    "busiest_note": "{duration} aktif",
+    "idle_share": "Boşta oranı",
+    "idle_note": "Aktif ve boşta sürenin",
+    "per_day": "Günlük aktif süre",
+    "average": "Ortalama {duration}",
+    "last_7_days": "Son 7 gün",
+    "column_share": "En yoğun güne oranı",
     "category_Development": "Geliştirme",
     "category_Browser": "Tarayıcı",
     "category_Chat and AI": "Sohbet ve YZ",
@@ -213,8 +275,16 @@ class Locale:
     def category(self, category: str) -> str:
         return self._texts[f"category_{category}"]
 
-    def duration(self, seconds: float) -> str:
-        """Whole minutes. Less than a minute is not shown as zero, as in the CLI reports."""
+    def problem(self, problem: CategoryProblem) -> str:
+        return f"{problem.file}: {self.text(f'problem_{problem.code}', **problem.values)}"
+
+    def duration(self, seconds: float | None) -> str:
+        """Whole minutes. Less than a minute is not shown as zero, as in the CLI reports.
+
+        None means that there is no record, which is not the same as no time.
+        """
+        if seconds is None:
+            return NO_VALUE
         hour, minute = _UNITS[self.language]
         if 0 < seconds < 60:
             return f"<1{minute}"
@@ -226,6 +296,16 @@ class Locale:
         limit = "≤" if at_most else ""
         return f"{limit}%{value}" if self.language == "tr" else f"{limit}{value}%"
 
+    def change(self, share: float) -> str:
+        sign = "+" if round(share * 100) > 0 else "−" if round(share * 100) < 0 else ""
+        return sign + self.percent(abs(share))
+
+    def tracked(self, covered: float, signed_in: float, uncertain: bool) -> str:
+        """Share of the signed-in time in which the tracker ran, as in run.py --sessions."""
+        if not signed_in:
+            return NO_VALUE
+        return self.percent(covered / signed_in, at_most=uncertain)
+
     def number(self, value: int) -> str:
         text = f"{value:,}"
         return text.replace(",", ".") if self.language == "tr" else text
@@ -234,10 +314,13 @@ class Locale:
         return _WEEKDAYS[self.language][day.weekday()]
 
     def short_day(self, day: date, today: date) -> str:
-        """With the year, unless it is the current one."""
-        text = self._date(day, with_year=day.year != today.year)
+        text = self.plain_day(day, today)
         weekday = self.weekday(day)
         return f"{text} {weekday}" if self.language == "tr" else f"{weekday} {text}"
+
+    def plain_day(self, day: date, today: date) -> str:
+        """Without the weekday, and with the year unless it is the current one."""
+        return self._date(day, with_year=day.year != today.year)
 
     def day(self, day: date, today: date) -> str:
         text = self.short_day(day, today)

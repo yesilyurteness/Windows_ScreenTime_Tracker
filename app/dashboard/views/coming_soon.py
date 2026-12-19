@@ -1,4 +1,4 @@
-"""Placeholder for the pages that are not available yet."""
+"""Placeholder for a page that is not available yet."""
 
 import streamlit as st
 

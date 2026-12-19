@@ -9,6 +9,8 @@ from app.dashboard import components
 from app.dashboard.data import Context, change_settings
 from app.dashboard.settings import LANGUAGES
 
+STATUS_COMMAND = r".venv\Scripts\python run.py --status"
+
 
 def show(context: Context, html: str) -> None:
     """The document language cannot be changed, so every part names its own."""
@@ -44,11 +46,20 @@ def problems(context: Context) -> None:
     locale = context.locale
     if context.settings_unsaved:
         show(context, components.banner(locale.text("settings_error"), ""))
-    if context.categories_problem:
-        show(
-            context,
-            components.banner(locale.text("categories_error"), context.categories_problem),
-        )
+    if context.category_problems:
+        details = "\n".join(map(locale.problem, context.category_problems))
+        show(context, components.banner(locale.text("categories_error"), details))
+
+
+def empty(context: Context, key: str, is_current: bool) -> None:
+    """Replaces the page if there is no record. is_current: the period contains today."""
+    locale = context.locale
+    guidance = locale.text("empty_current" if is_current else "empty_past")
+    show(context, components.empty_state(locale.text(key), guidance, STATUS_COMMAND))
+
+
+def hint(context: Context, key: str) -> str:
+    return f'<p class="stt-note">{escape(context.locale.text(key))}</p>'
 
 
 def chart_card(
@@ -69,8 +80,8 @@ def chart_card(
 
     with st.container(key=f"card_{name}"):
         with st.container(key=f"head_{name}", horizontal=True, vertical_alignment="center"):
-            hint = f'<div class="stt-note">{escape(note)}</div>' if note else ""
-            show(context, f"<h2>{escape(heading)}</h2>{hint}")
+            below = f'<div class="stt-note">{escape(note)}</div>' if note else ""
+            show(context, f"<h2>{escape(heading)}</h2>{below}")
             st.button(
                 locale.text("show_chart" if as_table else "show_table"),
                 key=f"table_{name}",

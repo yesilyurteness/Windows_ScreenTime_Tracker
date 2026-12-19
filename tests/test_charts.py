@@ -73,9 +73,90 @@ def test_strip_ends_at_24_00():
     assert "Idle 23:00–24:00 (1h 00m)" in html
 
 
-@pytest.mark.parametrize(("longest", "top"), [(0, 10), (9.5, 10), (10, 10), (10.1, 12), (15, 16)])
-def test_week_axis_grows_only_when_needed(longest, top):
-    assert charts.week_axis_hours(longest * 3600) == top
+@pytest.mark.parametrize(
+    ("longest", "axis"),
+    [
+        (0, [0, 1, 2]),
+        (2, [0, 1, 2]),
+        (2.01, [0, 1, 2, 3, 4]),
+        (5, [0, 2, 4, 6]),
+        (7, [0, 2, 4, 6, 8]),
+        (9.5, [0, 2, 4, 6, 8, 10]),
+        (10.1, [0, 3, 6, 9, 12]),
+        (12.1, [0, 4, 8, 12, 16]),
+        (16.1, [0, 6, 12, 18, 24]),
+        (25, [0, 6, 12, 18, 24]),  # The day on which the clock is set back.
+    ],
+)
+def test_axis_ends_at_the_lowest_limit_that_fits(longest, axis):
+    assert list(charts.axis_hours(longest * 3600)) == axis
+
+
+def heights(html):
+    return [float(value) for value in re.findall(r"height:([\d.]+)px;background", html)]
+
+
+def test_bars_are_drawn_to_the_scale_of_the_axis():
+    week = charts.week_chart([(DAY, 3600, 0), (DAY + timedelta(days=1), 4 * 3600, 0)], EN)
+    assert heights(week) == [50, 200]
+    assert "4 h" in week
+    assert heights(charts.trend_chart([(DAY, 25 * 3600)], 25 * 3600, DAY, EN)) == [200]
+
+
+def test_day_without_a_record_has_no_bar_and_no_zero():
+    rows = [(DAY, 30, 0), (DAY + timedelta(days=1), None, None)]
+    chart = charts.week_chart(rows, EN)
+    assert len(heights(chart)) == 1
+    assert "Mon: Active &lt;1m, Idle 0m" in chart and "Tue: No record" in chart
+    assert "Sal: Kayıt yok" in charts.week_chart(rows, TR)
+    table = charts.week_table(rows, DAY, EN)
+    assert "&lt;1m" in table and table.count(">–<") == 2
+
+
+def test_trend_marks_days_and_average():
+    rows = [(DAY, 3600), (DAY + timedelta(days=1), None), (DAY + timedelta(days=2), 7200)]
+    today = rows[-1][0]
+    html = charts.trend_chart(rows, 5400, today, TR)
+    assert len(marks(html)) == html.count('class="stt-tip"') == 3
+    assert all('tabindex="0"' in mark and "aria-label=" in mark for mark in marks(html))
+    assert len(heights(html)) == 2
+    assert "5 Oca Pzt: 1 sa 00 dk" in html and "6 Oca Sal: Kayıt yok" in html
+    assert "bottom:75.00%" in html and "Ortalama 1 sa 30 dk" in html
+
+
+def test_trend_tables_begin_with_the_newest_day():
+    rows = [(DAY, 3600), (DAY + timedelta(days=1), None), (DAY + timedelta(days=2), 7200)]
+    today = rows[-1][0]
+    for html in (charts.trend_table(rows, today, EN), charts.recent_table(rows, today, EN)):
+        assert html.index("7 Jan") < html.index("6 Jan") < html.index("5 Jan")
+        assert html.count(">–<") == 1
+    assert "width:50.0%" in charts.recent_table(rows, today, EN)
+    assert "width:0.0%" in charts.recent_table([(DAY, None)], DAY, EN)
+
+
+def luminance(color):
+    parts = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
+    red, green, blue = (
+        part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts
+    )
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast(first, second):
+    low, high = sorted((luminance(first), luminance(second)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_segment_texts_have_enough_contrast(name):
+    tokens = theme.TOKENS[name]
+    assert contrast(tokens["selected-ink"], tokens["selected"]) >= 4.5
+    assert contrast(tokens["muted"], tokens["track"]) >= 4.5
+
+
+def test_selected_segment_stands_out_in_dark_mode():
+    tokens = theme.TOKENS["dark"]
+    assert contrast(tokens["selected"], tokens["track"]) >= 3
 
 
 def test_tables_contain_the_same_values():

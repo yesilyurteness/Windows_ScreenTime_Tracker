@@ -6,7 +6,7 @@ import streamlit as st
 
 from app.dashboard import components, data, theme
 from app.dashboard.layout import show
-from app.dashboard.pages import coming_soon, screen_time
+from app.dashboard.views import coming_soon, reports, screen_time
 from app.dashboard.settings import Settings
 from app.utils.config import ConfigError
 
@@ -31,7 +31,7 @@ def main() -> None:
         screen_time.render(context, opened)
 
     def show_reports() -> None:
-        coming_soon.render(context, "nav_reports")
+        reports.render(context, opened)
 
     def show_system_history() -> None:
         coming_soon.render(context, "nav_system")
