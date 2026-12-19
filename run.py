@@ -52,7 +52,12 @@ try:
         database_error_text,
         open_database,
     )
-    from app.database.repository import last_interval, read_intervals, read_system_events
+    from app.database.repository import (
+        first_record_time,
+        last_interval,
+        read_intervals,
+        read_system_events,
+    )
     from app.tracker.engine import run_probe, run_tracker
     from app.tracker.event_log import import_events
     from app.tracker.instance import (
@@ -366,11 +371,12 @@ def print_sessions(config: Config, days: list[date]) -> int:
         with database.connect() as connection:
             events = read_system_events(connection)
             intervals = read_intervals(connection, start, now + timedelta(days=1))
+            first_record = first_record_time(connection)
         database.dispose()
     except DATABASE_ERRORS as error:
         print(f"Cannot read the database: {database_error_text(error)}", file=sys.stderr)
         return 1
-    history = build_history(events, intervals, now)
+    history = build_history(events, intervals, now, first_record)
     print("\n\n\n".join(format_sessions(report_day(day, history)) for day in days))
     return 0
 

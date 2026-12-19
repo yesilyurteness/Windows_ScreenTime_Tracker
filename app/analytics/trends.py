@@ -16,17 +16,20 @@ class PeriodReport:
     """Totals of several days. A value is None if there is nothing to calculate it from."""
 
     active_seconds: float
-    recorded_days: int
-    average_seconds: float | None  # Per day with a record.
+    has_record: bool
+    completed_days: int  # Days with a record, without today.
+    average_seconds: float | None  # Per completed day.
     busiest: tuple[date, float] | None
     idle_share: float | None  # Of active and idle time.
-    change: float | None  # Of the active time against the previous period. 0.1 is 10% more.
+    # Of the active time against the previous period. 0.1 is 10% more. None if fewer than
+    # half of the previous days have a record.
+    change: float | None
 
 
 @dataclass(frozen=True)
 class Coverage:
     covered_seconds: float
-    session_seconds: float
+    trackable_seconds: float  # Signed in since the first record.
     uncertain: bool  # The signed-in time can be longer.
 
 
@@ -62,41 +65,58 @@ def summarize_days(
     ]
 
 
-def average_active(summaries: Iterable[DaySummary]) -> tuple[float | None, int]:
-    """Average active seconds of the days with a record, and the number of these days."""
-    recorded = [summary.active_seconds for summary in summaries if summary.has_record]
-    return (sum(recorded) / len(recorded) if recorded else None), len(recorded)
+def average_active(
+    days: Iterable[date], summaries: Iterable[DaySummary], today: date
+) -> tuple[float | None, int]:
+    """Average active seconds of the days with a record, and the number of these days.
+
+    Today is left out, because it is not over yet.
+    """
+    completed = [
+        summary.active_seconds
+        for day, summary in zip(days, summaries)
+        if summary.has_record and day != today
+    ]
+    return (sum(completed) / len(completed) if completed else None), len(completed)
 
 
 def report_period(
-    days: Sequence[date], summaries: Sequence[DaySummary], previous: Iterable[DaySummary]
+    days: Sequence[date],
+    summaries: Sequence[DaySummary],
+    previous: Sequence[DaySummary],
+    today: date,
 ) -> PeriodReport:
     active = sum(summary.active_seconds for summary in summaries)
     idle = sum(summary.idle_seconds for summary in summaries)
     before = sum(summary.active_seconds for summary in previous)
-    average, recorded = average_active(summaries)
+    comparable = 2 * sum(summary.has_record for summary in previous) >= len(previous)
+    average, completed = average_active(days, summaries, today)
     day, longest = max(
         ((day, summary.active_seconds) for day, summary in zip(days, summaries)),
         key=lambda item: item[1],
     )
     return PeriodReport(
         active_seconds=active,
-        recorded_days=recorded,
+        has_record=any(summary.has_record for summary in summaries),
+        completed_days=completed,
         average_seconds=average,
         busiest=(day, longest) if longest else None,
         idle_share=idle / (active + idle) if active + idle else None,
-        change=active / before - 1 if before else None,
+        change=active / before - 1 if comparable and before else None,
     )
 
 
 def period_coverage(days: Sequence[date], history: History) -> Coverage:
-    """How much of the signed-in time the tracker covered, as in run.py --sessions."""
+    """How much of the signed-in time the tracker covered, as in run.py --sessions.
+
+    The time before the first record does not count.
+    """
     reports = [
         report_day(day, replace(history, intervals=group))
         for day, group in zip(days, split_by_day(history.intervals, days))
     ]
     return Coverage(
         sum(report.covered_seconds for report in reports),
-        sum(report.session_seconds for report in reports),
-        any(report.session_uncertain for report in reports),
+        sum(report.trackable_seconds for report in reports),
+        any(report.trackable_uncertain for report in reports),
     )

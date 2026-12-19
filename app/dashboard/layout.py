@@ -1,15 +1,24 @@
 """Streamlit parts shared by the pages: header controls, chart cards and problems."""
 
 from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from functools import partial
 from html import escape
 
 import streamlit as st
 
-from app.dashboard import components
+from app.analytics.activity import day_states, week_days
+from app.analytics.sessions import History, off_periods
+from app.analytics.usage import summarize_day
+from app.dashboard import charts, components
 from app.dashboard.data import Context, change_settings
 from app.dashboard.settings import LANGUAGES
+from app.tracker.intervals import OPEN, Interval
+from app.utils.time_utils import local_day_bounds, utc_now
 
 STATUS_COMMAND = r".venv\Scripts\python run.py --status"
+
+_DAY = "viewed_day"  # Shared by the pages with a date, and survives a visit to another page.
 
 
 def show(context: Context, html: str) -> None:
@@ -19,6 +28,52 @@ def show(context: Context, html: str) -> None:
 
 def title(context: Context, key: str) -> None:
     show(context, f"<h1>{escape(context.locale.text(key))}</h1>")
+
+
+def viewed_day(opened: bool, today: date) -> date:
+    """The day in the address. Today if it is missing, invalid or in the future.
+
+    The links of the menu have no date, so it is taken over when the page is opened.
+    Without a date in any other case, such as after "Back", today is meant.
+    """
+    remembered = st.session_state.get(_DAY)
+    if opened and remembered and "date" not in st.query_params:
+        st.query_params["date"] = remembered
+    try:
+        day = date.fromisoformat(st.query_params.get("date", ""))
+        local_day_bounds(day - timedelta(days=7))  # Windows cannot convert very early days.
+    except (ValueError, OverflowError, OSError):
+        day = today
+    day = min(day, today)
+    st.session_state[_DAY] = None if day == today else day.isoformat()
+    return day
+
+
+def _go_to(day: date) -> None:
+    if day >= date.today():
+        st.query_params.pop("date", None)
+    else:
+        st.query_params["date"] = day.isoformat()
+
+
+def date_controls(context: Context, day: date, today: date, is_week: bool = False) -> None:
+    locale = context.locale
+    unit, step = ("week", timedelta(days=7)) if is_week else ("day", timedelta(days=1))
+    days = week_days(day)
+    label = locale.week(days[0], days[-1]) if is_week else locale.day(day, today)
+    with st.container(key="date", horizontal=True, vertical_alignment="center", width="content"):
+        st.button(
+            locale.text(f"previous_{unit}"),
+            key="icon_previous",
+            on_click=partial(_go_to, day - step),
+        )
+        show(context, f'<div class="stt-date stt-num">{escape(label)}</div>')
+        st.button(
+            locale.text(f"next_{unit}"),
+            key="icon_next",
+            on_click=partial(_go_to, day + step),
+            disabled=today in days if is_week else day == today,
+        )
 
 
 def setting_controls(context: Context) -> None:
@@ -88,3 +143,48 @@ def chart_card(
                 on_click=toggle,
             )
         show(context, table() if as_table else chart())
+
+
+def strip_card(
+    context: Context,
+    name: str,
+    heading: str,
+    day: date,
+    intervals: list[Interval],
+    history: History,
+    running: bool,
+    note: str | None = None,
+) -> None:
+    """The states of the computer during the day."""
+    locale = context.locale
+    start, end = local_day_bounds(day)
+    known_until = min(end, _known_until(intervals, running))
+    runs = day_states(intervals, off_periods(history), start, known_until)
+    estimated = summarize_day(intervals, start, end).estimated_count
+
+    def chart() -> str:
+        html = hint(context, "hint_block") + charts.state_strip(runs, start, end, locale)
+        html += charts.strip_legend(runs, locale)
+        if estimated:
+            text = escape(locale.text("estimated", count=estimated))
+            html += f'<div class="stt-note">{text}</div>'
+        return html
+
+    chart_card(
+        context,
+        name,
+        locale.text(heading),
+        chart,
+        lambda: charts.strip_table(runs, end, locale),
+        note,
+    )
+
+
+def _known_until(intervals: list[Interval], running: bool) -> datetime:
+    """A running tracker saves its open interval once a minute.
+
+    The time since then is neither lost nor recorded yet, so the strip ends there.
+    """
+    if running and intervals and intervals[-1].status == OPEN:
+        return intervals[-1].end_time_utc
+    return utc_now()

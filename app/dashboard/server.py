@@ -1,5 +1,7 @@
 """Starts the dashboard, opens the browser and ends the server after the last tab is closed.
 
+The server also ends when the code of the application changes, for example after an update.
+
 The server listens on a loopback address only. There is at most one per Windows session: a
 second start opens the browser and ends.
 """
@@ -31,6 +33,7 @@ START_TIMEOUT_SECONDS = 30
 END_TIMEOUT_SECONDS = 5
 
 _MAIN_SCRIPT = Path(__file__).with_name("main.py")
+_CODE_DIR = Path(__file__).parents[1]
 _POLL_SECONDS = 0.2
 _CHECK_SECONDS = 1
 # Streamlit needs inline code and styles. Everything must come from this server.
@@ -128,7 +131,24 @@ def is_healthy(url: str) -> bool:
         return False
 
 
+def _code_state() -> dict[Path, tuple[int, int]]:
+    """Changes whenever a source file does. Empty while files are being replaced."""
+    try:
+        stats = {path: path.stat() for path in _CODE_DIR.rglob("*.py")}
+    except OSError:
+        return {}
+    return {path: (stat.st_mtime_ns, stat.st_size) for path, stat in stats.items()}
+
+
+def _log_page_errors() -> None:
+    """Streamlit writes them only to the console, and the shortcut has none."""
+    import streamlit.error_util  # Creates the logger and turns off its propagation.
+
+    logging.getLogger(streamlit.error_util.__name__).propagate = True
+
+
 def _serve(config: Config, url: str) -> Result:
+    code = _code_state()
     # Only the server writes this log. Windows cannot rotate a file that two processes use.
     setup_logging(config.log_dir, file_name=LOG_FILE_NAME)
     # Imported late, because it takes more than a second and only the server needs it.
@@ -137,6 +157,7 @@ def _serve(config: Config, url: str) -> Result:
 
     from app.dashboard.data import create_category_file
 
+    _log_page_errors()
     try:
         create_category_file(config.data_dir)
     except OSError as error:
@@ -148,7 +169,7 @@ def _serve(config: Config, url: str) -> Result:
     async def lifespan(_):
         # The port is already taken at this point, so only this server can answer.
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
-        watcher = asyncio.create_task(_end_when_abandoned(connections))
+        watcher = asyncio.create_task(_end_when_unused(connections, code))
         logger.info("Dashboard started")
         yield
         watcher.cancel()
@@ -182,10 +203,21 @@ def _open_when_ready(url: str) -> None:
         time.sleep(_POLL_SECONDS)
 
 
-async def _end_when_abandoned(connections: Connections) -> None:
+async def _end_when_unused(
+    connections: Connections, code: dict[Path, tuple[int, int]]
+) -> None:
+    """Also ends if the code is no longer the one that this process has loaded.
+
+    Streamlit reads main.py again for every page, but imported modules stay in memory. New
+    and old code together would fail, and every further start would only open another tab.
+    """
     while not connections.is_abandoned():
+        if _code_state() != code:
+            logger.info("The code has changed. Open the dashboard again to use it")
+            break
         await asyncio.sleep(_CHECK_SECONDS)
-    logger.info("No open tab")
+    else:
+        logger.info("No open tab")
     threading.Thread(target=_end_by_force, daemon=True).start()
     signal.raise_signal(signal.SIGINT)  # uvicorn then ends as after Ctrl+C.
 

@@ -64,6 +64,31 @@ def stat_tiles(tiles: list[tuple[str, str, str]], locale: Locale) -> str:
     )
 
 
+def cell_table(head: list[str], rows: list[list[str]]) -> str:
+    """head: plain text. rows: cells as HTML, the first one names the row."""
+    columns = "".join(f'<th scope="col">{escape(name)}</th>' for name in head)
+    body = "".join(
+        f'<tr><th scope="row" class="stt-num">{first}</th>'
+        + "".join(f'<td class="stt-num">{cell}</td>' for cell in others)
+        + "</tr>"
+        for first, *others in rows
+    )
+    return (
+        f'<div class="stt-scroll"><table class="stt-table"><thead><tr>{columns}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def with_detail(text: str, detail: str) -> str:
+    return f"{escape(text)}<small>{escape(detail)}</small>"
+
+
+def last_record(estimated: bool, locale: Locale) -> str:
+    """How exact the last record of a tracker is that was stopped."""
+    sign, key = ("warning", "record_estimated") if estimated else ("check", "record_clean")
+    return f'<span class="stt-name">{icon(sign)}{escape(locale.text(key))}</span>'
+
+
 def app_table(
     rows: list[tuple[str, str, str, float]],
     system_seconds: float,

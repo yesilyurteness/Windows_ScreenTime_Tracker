@@ -74,14 +74,14 @@ def _content(context: Context, count: int, today: date) -> None:
     both = last_days(today, 2 * count)  # The previous period and this one.
     summaries = summarize_days(data.read_period(context.config, both[0], today), both)
     days, current = both[count:], summaries[count:]
-    report = report_period(days, current, summaries[:count])
-    if report.average_seconds is None:
+    report = report_period(days, current, summaries[:count], today)
+    if not report.has_record:
         empty(context, "empty_period", is_current=True)
         return
 
     coverage = period_coverage(days, data.read_history(context.config, days[0]))
     if report.change is None:
-        change = locale.text("no_change", count=count)
+        change = locale.text("no_comparison")
     else:
         change = locale.text("change", change=locale.change(report.change), count=count)
     busiest, busiest_note = NO_VALUE, ""
@@ -90,14 +90,13 @@ def _content(context: Context, count: int, today: date) -> None:
         busiest = locale.plain_day(day, today)
         busiest_note = locale.text("busiest_note", duration=locale.duration(seconds))
     idle = NO_VALUE if report.idle_share is None else locale.percent(report.idle_share)
-    tracked = locale.tracked(
-        coverage.covered_seconds, coverage.session_seconds, coverage.uncertain
-    )
-    average_note = locale.text("average_note", recorded=report.recorded_days, count=count)
+    average_note = locale.text("no_average")
+    if report.completed_days:
+        average_note = locale.text("average_note", count=report.completed_days)
     tiles = [
         (locale.text("total_active"), locale.duration(report.active_seconds), change),
         (locale.text("daily_average"), locale.duration(report.average_seconds), average_note),
-        (locale.text("tracked"), tracked, locale.text("tracked_note")),
+        (locale.text("tracked"), locale.tracked(coverage), locale.text("tracked_note")),
         (locale.text("busiest_day"), busiest, busiest_note),
         (locale.text("idle_share"), idle, locale.text("idle_note")),
     ]
@@ -112,7 +111,8 @@ def _content(context: Context, count: int, today: date) -> None:
         "trend",
         locale.text("per_day"),
         lambda: (
-            hint(context, "hint_bar")
+            charts.trend_legend(report.average_seconds, locale)
+            + hint(context, "hint_bar")
             + charts.trend_chart(rows, report.average_seconds, today, locale)
         ),
         lambda: charts.trend_table(rows, today, locale),

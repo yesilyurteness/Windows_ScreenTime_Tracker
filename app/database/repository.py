@@ -92,6 +92,10 @@ def read_system_events(connection: Connection) -> list[StoredEvent]:
     return [StoredEvent(*row) for row in connection.execute(query)]
 
 
+def first_record_time(connection: Connection) -> datetime | None:
+    return connection.execute(select(func.min(_columns.start_time_utc))).scalar_one()
+
+
 def last_interval(connection: Connection) -> tuple[datetime, datetime, str] | None:
     """Start, end and status of the newest interval. The process name is not read."""
     query = (

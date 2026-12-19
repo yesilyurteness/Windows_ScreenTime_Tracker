@@ -16,7 +16,12 @@ from app.analytics.sessions import History, build_history
 from app.dashboard.localization import Locale
 from app.dashboard.settings import Settings, load_settings, save_settings
 from app.database.connection import DB_FILE_NAME, open_readonly
-from app.database.repository import last_interval, read_intervals, read_system_events
+from app.database.repository import (
+    first_record_time,
+    last_interval,
+    read_intervals,
+    read_system_events,
+)
 from app.tracker.intervals import Interval
 from app.utils.config import Config, load_config
 from app.utils.time_utils import local_day_bounds, utc_now
@@ -132,15 +137,16 @@ def _intervals(data_dir: str, start: datetime, end: datetime) -> list[Interval]:
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def _history(data_dir: str, start: datetime) -> History:
     now = utc_now()
-    events, intervals = _read(
+    events, intervals, first_record = _read(
         data_dir,
         lambda connection: (
             read_system_events(connection),
             read_intervals(connection, start, now + timedelta(days=1)),
+            first_record_time(connection),
         ),
-        ([], []),
+        ([], [], None),
     )
-    return build_history(events, intervals, now)
+    return build_history(events, intervals, now, first_record)
 
 
 def _read(data_dir: str, query, without_database):

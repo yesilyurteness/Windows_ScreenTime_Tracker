@@ -53,7 +53,7 @@ def format_sessions(report: DayReport) -> str:
     lines += _spans(report.os_runs, report.day) or ["No computer start or stop recorded."]
     lines += ["", "Signed in"]
     lines += _spans(report.sessions, report.day) or ["No sign-in recorded."]
-    if not (report.os_runs or report.sleep_count or report.lock_count or report.stops):
+    if report.is_empty:
         note = "Nothing is known about this day: the computer was off, or no events were kept."
         return "\n".join([*lines, "", note])
 
@@ -83,13 +83,17 @@ def format_sessions(report: DayReport) -> str:
 def _coverage(report: DayReport) -> str:
     """If a session has an unknown start or end, its duration is a minimum."""
     covered = format_duration(report.covered_seconds)
-    signed_in = format_duration(report.session_seconds)
     if not report.session_seconds:
         return f"{covered}, time signed in unknown"
-    percent = f"{report.covered_seconds / report.session_seconds:.0%}"
-    if report.session_uncertain:
-        return f"{covered} of at least {signed_in} signed in (at most {percent})"
-    return f"{covered} of {signed_in} signed in ({percent})"
+    if not report.trackable_seconds:
+        return f"{covered}, the first record is later"
+    signed_in = f"{format_duration(report.trackable_seconds)} signed in"
+    if report.trackable_seconds < report.session_seconds:
+        signed_in += " since the first record"
+    percent = f"{report.covered_seconds / report.trackable_seconds:.0%}"
+    if report.trackable_uncertain:
+        return f"{covered} of at least {signed_in} (at most {percent})"
+    return f"{covered} of {signed_in} ({percent})"
 
 
 def _spans(spans: list[Span], day: date) -> list[str]:

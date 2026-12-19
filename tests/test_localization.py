@@ -7,7 +7,11 @@ import pytest
 
 from app.analytics import categories
 from app.analytics.categories import CATEGORIES, CategoryProblem
+from app.analytics.sessions import UNEXPECTED, UNKNOWN, UNKNOWN_SHUTDOWN
+from app.analytics.trends import Coverage
 from app.dashboard.localization import LANGUAGES, TEXTS, Locale
+from app.tracker.event_log import _BY_VALUE, _REQUEST_TEXTS
+from app.tracker.system_monitor import CLOSE_REQUEST, LOGOFF, SHUTDOWN
 
 EN, TR = Locale("en"), Locale("tr")
 SATURDAY = date(2026, 12, 19)
@@ -70,9 +74,35 @@ def test_change(share, english, turkish):
 
 
 def test_tracked_share():
-    assert EN.tracked(50, 100, False) == "50%"
-    assert TR.tracked(50, 100, True) == "≤%50"
-    assert EN.tracked(0, 0, False) == "–"
+    assert EN.tracked(Coverage(50, 100, False)) == "50%"
+    assert TR.tracked(Coverage(50, 100, True)) == "≤%50"
+    assert EN.tracked(Coverage(0, 0, False)) == "–"
+
+
+def test_every_reason_has_a_text():
+    details = [detail for _, values in _BY_VALUE.values() for _, detail in values.values()]
+    ends = [UNEXPECTED, UNKNOWN, UNKNOWN_SHUTDOWN, LOGOFF, SHUTDOWN, CLOSE_REQUEST, None]
+    asleep = {"sleep", "hibernate"}  # Not shown.
+    for reason in {*details, *_REQUEST_TEXTS.values(), *ends} - asleep:
+        assert EN.reason(reason) and TR.reason(reason)
+    assert TR.reason("power off (fast startup)") == "Kapatma (hızlı başlatma)"
+    assert EN.reason(None) == "Unknown"
+    assert TR.reason("something new") == "something new"
+
+
+def test_span_names_other_days_and_unknown_times():
+    day = date(2026, 1, 5)
+    start = datetime(2026, 1, 4, 22, 0).astimezone()
+    end = datetime(2026, 1, 5, 9, 30).astimezone()
+    assert EN.span(start, end, False, day).endswith("22:00 – 09:30")
+    assert "4 Oca" in TR.span(start, end, False, day)
+    assert EN.span(None, None, False, day) == "? – ?"
+    assert TR.span(end, end, True, day) == "09:30 – şimdi"
+
+
+def test_counts_and_minimum_durations():
+    assert (EN.times(1), EN.times(2), TR.times(2)) == ("1 time", "2 times", "2 kez")
+    assert (EN.at_least(3600, True), TR.at_least(3600, False)) == ("≥1h 00m", "1 sa 00 dk")
 
 
 def test_category_problem_is_translated():

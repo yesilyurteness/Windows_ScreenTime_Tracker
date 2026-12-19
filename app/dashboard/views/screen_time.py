@@ -1,55 +1,50 @@
 """Screen Time page: one local day or one week, from Monday to Sunday."""
 
-from datetime import date, timedelta
-from functools import partial
+from datetime import date
 from html import escape
 
 import streamlit as st
 
 from app.analytics.activity import (
-    StateRun,
     app_switches,
-    day_states,
     hourly_categories,
     period_usage,
     week_days,
 )
-from app.analytics.sessions import off_periods, report_day
-from app.analytics.trends import average_active, summarize_days
+from app.analytics.trends import average_active, period_coverage, summarize_days
 from app.analytics.usage import summarize_day
 from app.dashboard import charts, components, data
 from app.dashboard.data import Context
 from app.dashboard.layout import (
     chart_card,
+    date_controls,
     empty,
     hint,
     problems,
     setting_controls,
     show,
+    strip_card,
     title,
+    viewed_day,
 )
 from app.database.connection import DATABASE_ERRORS, database_error_text
 from app.tracker.instance import is_running
-from app.tracker.intervals import OPEN, Interval
-from app.utils.time_utils import local_day_bounds, utc_now
+from app.tracker.intervals import Interval
+from app.utils.time_utils import local_day_bounds
 
 START_COMMAND = r"scripts\start_tracker.ps1"
-
-_DAY = "screen_time_day"  # Survives a visit to another page.
 
 
 def render(context: Context, opened: bool) -> None:
     """opened: the page was just opened, not only run again."""
     today = date.today()
-    _restore_day(opened)
-    day = _parse_day(st.query_params.get("date"), today)
+    day = viewed_day(opened, today)
     is_week = st.query_params.get("view") == "week"
     running = is_running()
-    st.session_state[_DAY] = None if day == today else day.isoformat()
 
     with st.container(key="header", horizontal=True, vertical_alignment="center"):
         title(context, "nav_screen")
-        _date_controls(context, day, today, is_week)
+        date_controls(context, day, today, is_week)
         with st.container(
             key="controls", horizontal=True, vertical_alignment="center", width="content"
         ):
@@ -58,54 +53,6 @@ def render(context: Context, opened: bool) -> None:
             setting_controls(context)
     problems(context)
     _content(context, day, today, is_week, running)
-
-
-def _restore_day(opened: bool) -> None:
-    """The links of the menu have no date, so it is taken over from the last visit.
-
-    Without a date in any other case, such as after "Back", today is meant.
-    """
-    remembered = st.session_state.get(_DAY)
-    if opened and remembered and "date" not in st.query_params:
-        st.query_params["date"] = remembered
-
-
-def _parse_day(value: str | None, today: date) -> date:
-    """Today for a missing, invalid or future day."""
-    try:
-        day = date.fromisoformat(value or "")
-        local_day_bounds(day - timedelta(days=7))  # Windows cannot convert very early days.
-    except (ValueError, OverflowError, OSError):
-        return today
-    return min(day, today)
-
-
-def _go_to(day: date) -> None:
-    today = date.today()
-    if day >= today:
-        st.query_params.pop("date", None)
-    else:
-        st.query_params["date"] = day.isoformat()
-
-
-def _date_controls(context: Context, day: date, today: date, is_week: bool) -> None:
-    locale = context.locale
-    unit, step = ("week", timedelta(days=7)) if is_week else ("day", timedelta(days=1))
-    days = week_days(day)
-    label = locale.week(days[0], days[-1]) if is_week else locale.day(day, today)
-    with st.container(key="date", horizontal=True, vertical_alignment="center", width="content"):
-        st.button(
-            locale.text(f"previous_{unit}"),
-            key="icon_previous",
-            on_click=partial(_go_to, day - step),
-        )
-        show(context, f'<div class="stt-date stt-num">{escape(label)}</div>')
-        st.button(
-            locale.text(f"next_{unit}"),
-            key="icon_next",
-            on_click=partial(_go_to, day + step),
-            disabled=today in days if is_week else day == today,
-        )
 
 
 def _view_control(context: Context, is_week: bool) -> None:
@@ -163,7 +110,7 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
         return
 
     history = data.read_history(context.config, day)
-    report = report_day(day, history)
+    tracked = locale.tracked(period_coverage([day], history))
     period = "today" if day == today else "day"
     show(
         context,
@@ -174,26 +121,14 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
                 (locale.text("state_idle"), locale.duration(summary.idle_seconds)),
                 (locale.text("state_locked"), locale.duration(summary.locked_seconds)),
                 (locale.text("switches"), locale.number(app_switches(intervals, start, end))),
-                (
-                    locale.text("tracked"),
-                    locale.tracked(
-                        report.covered_seconds, report.session_seconds, report.session_uncertain
-                    ),
-                ),
+                (locale.text("tracked"), tracked),
             ],
             locale,
         ),
     )
 
-    known_until = _known_until(intervals, running)
-    runs = day_states(intervals, off_periods(history), start, min(end, known_until))
-    chart_card(
-        context,
-        "strip",
-        locale.text("strip_title"),
-        lambda: _strip(context, runs, day, summary.estimated_count),
-        lambda: charts.strip_table(runs, end, locale),
-        locale.text("strip_note"),
+    strip_card(
+        context, "strip", "strip_title", day, intervals, history, running, locale.text("strip_note")
     )
 
     hours = hourly_categories(intervals, day, context.categories.category_of)
@@ -212,37 +147,17 @@ def _day(context: Context, day: date, today: date, running: bool) -> None:
     _usage_cards(context, intervals, day, day, period)
 
 
-def _strip(context: Context, runs: list[StateRun], day: date, estimated: int) -> str:
-    locale = context.locale
-    html = hint(context, "hint_block") + charts.state_strip(runs, *local_day_bounds(day), locale)
-    html += charts.strip_legend(runs, locale)
-    if estimated:
-        note = escape(locale.text("estimated", count=estimated))
-        html += f'<div class="stt-note">{note}</div>'
-    return html
-
-
-def _known_until(intervals: list[Interval], running: bool):
-    """A running tracker saves its open interval once a minute.
-
-    The time since then is neither lost nor recorded yet, so the strip ends there.
-    """
-    if running and intervals[-1].status == OPEN:
-        return intervals[-1].end_time_utc
-    return utc_now()
-
-
 def _week(context: Context, day: date, today: date) -> None:
     locale = context.locale
     days = week_days(day)
     intervals = data.read_period(context.config, days[0], days[-1])
     bounds = [local_day_bounds(item) for item in days]
     summaries = summarize_days(intervals, days)
-    average, recorded = average_active(summaries)
-    if not recorded:
+    if not any(summary.has_record for summary in summaries):
         empty(context, "empty_week", today in days)
         return
 
+    average, _ = average_active(days, summaries, today)
     active = sum(summary.active_seconds for summary in summaries)
     idle = sum(summary.idle_seconds for summary in summaries)
     switches = sum(app_switches(intervals, *item) for item in bounds)

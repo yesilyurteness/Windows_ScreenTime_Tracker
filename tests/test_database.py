@@ -279,6 +279,14 @@ def test_last_interval_has_times_and_status_but_no_process(db):
         assert repository.last_interval(connection) == (at(10), at(10), "open")
 
 
+def test_first_record_time(db):
+    with db.begin() as connection:
+        assert repository.first_record_time(connection) is None
+        repository.add_closed_interval(connection, interval(10, 20))
+        repository.add_closed_interval(connection, interval(0, 10))
+        assert repository.first_record_time(connection) == at(0)
+
+
 def test_readonly_connection_reads_but_never_writes(tmp_path):
     open_database(tmp_path).dispose()
     engine = open_readonly(tmp_path)

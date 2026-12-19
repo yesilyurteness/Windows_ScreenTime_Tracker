@@ -1,5 +1,6 @@
 """Smoke tests: the whole dashboard runs in Streamlit's test runner, without a browser."""
 
+import re
 import sqlite3
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -8,7 +9,11 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from app.analytics.reports import format_sessions
+from app.analytics.sessions import report_day
+from app.analytics.trends import period_coverage
 from app.dashboard import data, main
+from app.dashboard.localization import Locale
 from app.dashboard.settings import Settings, load_settings, save_settings
 from app.database import repository
 from app.database.connection import DB_FILE_NAME, open_database
@@ -219,25 +224,114 @@ def test_dashboard_never_changes_the_database(recorded):
     assert content() == before
 
 
-def coming_soon_page():
+def system_page():
     from app.dashboard.data import load_context
-    from app.dashboard.views import coming_soon
+    from app.dashboard.views import system_history
 
-    coming_soon.render(load_context(), "nav_system")
+    system_history.render(load_context(), opened=False)
+
+
+def open_system(config, language="en", **query):
+    """AppTest can only switch to pages that are files, so the page is rendered alone."""
+    save_settings(config.data_dir, Settings(language, "light"))
+    app = AppTest.from_function(system_page, default_timeout=30)
+    for key, value in query.items():
+        app.query_params[key] = value
+    return check(app.run())
+
+
+@pytest.fixture
+def logged(recorded):
+    """System events of the Monday: a boot, a session, sleep and a restart."""
+    events = [
+        ("os_start", time(8, 0), "full boot"),
+        ("logon", time(8, 1), None),
+        ("suspend", time(12, 0), "sleep"),
+        ("resume", time(12, 10), None),
+        ("logoff", time(17, 0), None),
+        ("shutdown_request", time(17, 0, 5), "restart"),
+        ("os_stop", time(17, 0, 10), None),
+    ]
+    engine = open_database(recorded.data_dir)
+    with engine.begin() as connection:
+        for number, (kind, clock, detail) in enumerate(events):
+            text = f"Test: {detail}" if detail else "Test"
+            moment = datetime.combine(PAST_DAY, clock).astimezone()
+            repository.add_system_event(connection, kind, moment, "eventlog", text, str(number))
+        stop = datetime.combine(PAST_DAY, time(16, 59, 58)).astimezone()
+        repository.add_system_event(connection, "close_request", stop, "console")
+    engine.dispose()
+    return recorded
 
 
 @pytest.mark.parametrize(
     ("language", "texts"),
     [
-        ("en", ["System history", "Coming soon"]),
-        ("tr", ["Sistem geçmişi", "Yakında"]),
-    ]
+        ("en", ["System history", "Nothing recorded for this day"]),
+        ("tr", ["Sistem geçmişi", "Bu gün için kayıt yok"]),
+    ],
 )
-def test_planned_pages_show_that_they_are_coming(recorded, language, texts):
-    """AppTest can only switch to pages that are files, so the page is rendered alone."""
-    save_settings(recorded.data_dir, Settings(language, "light"))
-    page = html(check(AppTest.from_function(coming_soon_page, default_timeout=30).run()))
+def test_system_history_without_data(config, language, texts):
+    page = html(open_system(config, language))
     assert all(text in page for text in texts)
+    assert "stt-strip" not in page and "stt-table" not in page
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [
+        (
+            "en",
+            ["8h 59m", "1 time", "10m in total", "08:00 – 17:00", "Full boot", "Restart"]
+            + ["Sign-out", "12:00", "12:10", "Recorded as: Close request", "Closed cleanly"],
+        ),
+        (
+            "tr",
+            ["8 sa 59 dk", "1 kez", "Toplam 10 dk", "Tam açılış", "Yeniden başlatma"]
+            + ["Oturum kapatma", "Kaydedilen olay: Kapatma isteği", "Düzgün kapandı"],
+        ),
+    ],
+)
+def test_system_history_with_data(logged, language, texts):
+    page = html(open_system(logged, language, date=str(PAST_DAY)))
+    assert [text for text in texts if text not in page] == []
+
+
+def test_system_history_marks_what_is_uncertain(recorded):
+    engine = open_database(recorded.data_dir)
+    with engine.begin() as connection:
+        events = [("os_start", 8, "full boot"), ("logon", 8, None), ("os_start", 15, "full boot")]
+        for number, (kind, hour, detail) in enumerate([*events, ("unexpected_stop", 15, None)]):
+            moment = datetime.combine(PAST_DAY, time(hour, number)).astimezone()
+            text = f"Test: {detail}" if detail else "Test"
+            repository.add_system_event(connection, kind, moment, "eventlog", text, str(number))
+        start = datetime.combine(PAST_DAY, time(12, 35)).astimezone()
+        repository.open_interval(connection, Interval("a.exe", "active", start, start))
+        repository.reconcile_open_intervals(connection)  # As after a crash.
+    engine.dispose()
+    page = html(open_system(recorded, date=str(PAST_DAY)))
+    for text in ("08:00 – ?", "Unexpected shutdown", "Last sign of activity 12:35", "≥4h 34m"):
+        assert text in page
+    assert "1 interval estimated" in page and "≤" in page
+
+
+def test_system_history_navigation_and_table(logged):
+    app = open_system(logged, date=str(PAST_DAY))
+    before = html(app).count('class="stt-table"')
+    check(app.button(key="table_states").click().run())
+    assert html(app).count('class="stt-table"') == before + 1
+    check(app.button(key="icon_next").click().run())
+    assert app.query_params["date"] == "2026-01-06"
+
+
+def test_tracked_share_is_the_same_on_all_pages_and_in_the_report(logged):
+    """The session began at 08:01, but the first record at 09:00."""
+    history = data.read_history(logged, PAST_DAY)
+    text = format_sessions(report_day(PAST_DAY, history))
+    share = re.search(r"since the first record \((\d+%)\)", text)[1]
+    assert share == Locale("en").tracked(period_coverage([PAST_DAY], history))
+    assert f">{share}<" in html(open_app(date=str(PAST_DAY)))
+    assert f">{share}<" in html(open_system(logged, date=str(PAST_DAY)))
 
 
 def reports_page():
@@ -284,8 +378,8 @@ def test_reports_without_data(config, language, texts):
 @pytest.mark.parametrize(
     ("language", "texts"),
     [
-        ("en", ["3h 00m", "Days with records: 2 of 30", "Average 1h 30m", ": No record"]),
-        ("tr", ["3 sa 00 dk", "Kaydı olan gün: 2 / 30", "Ortalama 1 sa 30 dk", ": Kayıt yok"]),
+        ("en", ["3h 00m", "Completed days with records: 1", "Average", ": No record"]),
+        ("tr", ["3 sa 00 dk", "Tamamlanan 1 kayıtlı gün", "Ortalama", ": Kayıt yok"]),
     ],
 )
 def test_reports_with_data(recent, language, texts):
@@ -296,16 +390,32 @@ def test_reports_with_data(recent, language, texts):
 
 def test_reports_range_is_in_the_address(recent):
     app = open_reports(recent, range="7")
-    assert "Days with records: 1 of 7" in html(app)
-    assert "+100% against the previous 7 days" in html(app)
+    assert "No completed day with records yet" in html(app)  # Only today has a record.
+    assert "Not enough data to compare" in html(app)
+    assert "stt-average" not in html(app) and "2h 00m" in html(app)
     check(app.segmented_control(key="range").set_value(90).run())
     assert app.query_params["range"] == "90"
     assert html(app).count('class="stt-mark') == 90
-    assert "No active time in the previous 90 days" in html(app)
 
 
 def test_reports_with_an_invalid_range_shows_30_days(recent):
-    assert "2 of 30" in html(open_reports(recent, range="8"))
+    assert html(open_reports(recent, range="8")).count('class="stt-mark') == 30
+
+
+def test_reports_compare_with_a_recorded_period(recent):
+    engine = open_database(recent.data_dir)
+    with engine.begin() as connection:
+        for days in (7, 8, 9):
+            start = datetime.combine(date.today() - timedelta(days=days), time()).astimezone()
+            end = start + timedelta(hours=1)
+            repository.add_closed_interval(connection, Interval("a.exe", "active", start, end))
+    engine.dispose()
+    assert "−50% against the previous 7 days" in html(open_reports(recent, range="7"))
+
+
+def test_week_average_leaves_out_today(recent):
+    page = html(open_app(view="week"))
+    assert re.search(r"Daily average.*?>–<", page, re.DOTALL)
 
 
 def test_reports_chart_has_a_table(recent):

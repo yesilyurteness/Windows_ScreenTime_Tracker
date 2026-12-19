@@ -6,6 +6,7 @@ Pages never build dates, durations or percentages themselves.
 from datetime import date, datetime
 
 from app.analytics.categories import CategoryProblem
+from app.analytics.trends import Coverage
 from app.dashboard.settings import LANGUAGES
 
 NO_VALUE = "–"
@@ -16,8 +17,6 @@ _EN = {
     "nav_screen": "Screen Time",
     "nav_reports": "Reports",
     "nav_system": "System history",
-    "soon_title": "Coming soon",
-    "soon_body": "This page is not available yet. Until then, the command line shows sessions:",
     "running": "Tracking",
     "stopped": "Stopped",
     "stopped_title": "The tracker is not running",
@@ -111,17 +110,61 @@ _EN = {
     "days": "{count} days",
     "total_active": "Total active",
     "change": "{change} against the previous {count} days",
-    "no_change": "No active time in the previous {count} days",
-    "average_note": "Days with records: {recorded} of {count}",
-    "tracked_note": "Of signed-in time",
+    "no_comparison": "Not enough data to compare",
+    "average_note": "Completed days with records: {count}",
+    "tracked_note": "Of signed-in time since the first record",
     "busiest_day": "Busiest day",
     "busiest_note": "{duration} active",
     "idle_share": "Idle share",
     "idle_note": "Of active and idle time",
     "per_day": "Active time per day",
-    "average": "Average {duration}",
+    "average": "Average",
     "last_7_days": "Last 7 days",
     "column_share": "Share of the busiest day",
+    "no_average": "No completed day with records yet",
+    "states_title": "Computer states through the day",
+    "signed_in": "Signed in",
+    "signed_in_since": "Since {time}, still signed in",
+    "session_count": "Sessions: {count}",
+    "sleep": "Sleep",
+    "sleep_uncertain": "{duration}, a wake-up is missing",
+    "in_total": "{duration} in total",
+    "one_time": "{count} time",
+    "many_times": "{count} times",
+    "runs_title": "Computer on",
+    "sessions_title": "Sessions",
+    "sleeps_title": "Sleep and wake-up",
+    "stops_title": "Why the tracker stopped",
+    "no_runs": "No computer start or stop recorded.",
+    "no_sessions": "No sign-in recorded.",
+    "no_sleeps": "No sleep recorded.",
+    "no_stops": "No stop recorded.",
+    "now": "now",
+    "still_running": "Still running",
+    "still_signed_in": "Still signed in",
+    "last_sign": "Last sign of activity {time}",
+    "recorded_as": "Recorded as: {event}",
+    "record_clean": "Closed cleanly",
+    "record_estimated": "1 interval estimated",
+    "column_period": "Period",
+    "column_start": "Started by",
+    "column_end": "Ended by",
+    "column_suspend": "Asleep from",
+    "column_resume": "Woke up",
+    "column_when": "When",
+    "column_reason": "Reason",
+    "column_record": "Last record",
+    "reason_full boot": "Full boot",
+    "reason_fast startup": "Fast startup",
+    "reason_power off": "Power off",
+    "reason_power off (fast startup)": "Power off (fast startup)",
+    "reason_restart": "Restart",
+    "reason_shutdown or restart": "Shutdown or restart",
+    "reason_shutdown": "Shutdown",
+    "reason_unexpected": "Unexpected shutdown",
+    "reason_logoff": "Sign-out",
+    "reason_close_request": "Close request",
+    "reason_unknown": "Unknown",
     "category_Development": "Development",
     "category_Browser": "Browser",
     "category_Chat and AI": "Chat and AI",
@@ -136,8 +179,6 @@ _TR = {
     "nav_screen": "Ekran Süresi",
     "nav_reports": "Raporlar",
     "nav_system": "Sistem geçmişi",
-    "soon_title": "Yakında",
-    "soon_body": "Bu sayfa henüz hazır değil. O zamana kadar oturumları komut satırı gösterir:",
     "running": "Takip ediliyor",
     "stopped": "Durduruldu",
     "stopped_title": "Tracker çalışmıyor",
@@ -232,17 +273,61 @@ _TR = {
     "days": "{count} gün",
     "total_active": "Toplam aktif",
     "change": "Önceki {count} güne göre {change}",
-    "no_change": "Önceki {count} günde aktif süre yok",
-    "average_note": "Kaydı olan gün: {recorded} / {count}",
-    "tracked_note": "Oturum açık sürenin",
+    "no_comparison": "Karşılaştırma için yeterli veri yok",
+    "average_note": "Tamamlanan {count} kayıtlı gün",
+    "tracked_note": "İlk kayıttan beri oturum açık sürenin",
     "busiest_day": "En yoğun gün",
     "busiest_note": "{duration} aktif",
     "idle_share": "Boşta oranı",
     "idle_note": "Aktif ve boşta sürenin",
     "per_day": "Günlük aktif süre",
-    "average": "Ortalama {duration}",
+    "average": "Ortalama",
     "last_7_days": "Son 7 gün",
     "column_share": "En yoğun güne oranı",
+    "no_average": "Henüz tamamlanan kayıtlı gün yok",
+    "states_title": "Gün boyunca bilgisayarın durumu",
+    "signed_in": "Oturum açık",
+    "signed_in_since": "Başlangıç {time}, hâlâ açık",
+    "session_count": "Oturum sayısı: {count}",
+    "sleep": "Uyku",
+    "sleep_uncertain": "{duration}, bir uyanma kaydı eksik",
+    "in_total": "Toplam {duration}",
+    "one_time": "{count} kez",
+    "many_times": "{count} kez",
+    "runs_title": "Bilgisayar açık",
+    "sessions_title": "Oturumlar",
+    "sleeps_title": "Uyku ve uyanma",
+    "stops_title": "Tracker neden durdu",
+    "no_runs": "Bilgisayarın açılış veya kapanış kaydı yok.",
+    "no_sessions": "Oturum açma kaydı yok.",
+    "no_sleeps": "Uyku kaydı yok.",
+    "no_stops": "Durma kaydı yok.",
+    "now": "şimdi",
+    "still_running": "Hâlâ açık",
+    "still_signed_in": "Oturum hâlâ açık",
+    "last_sign": "Son etkinlik izi {time}",
+    "recorded_as": "Kaydedilen olay: {event}",
+    "record_clean": "Düzgün kapandı",
+    "record_estimated": "1 aralık tahmini",
+    "column_period": "Dönem",
+    "column_start": "Açılış",
+    "column_end": "Bitiş nedeni",
+    "column_suspend": "Uyku başlangıcı",
+    "column_resume": "Uyanma",
+    "column_when": "Zaman",
+    "column_reason": "Neden",
+    "column_record": "Son kayıt",
+    "reason_full boot": "Tam açılış",
+    "reason_fast startup": "Hızlı başlatma",
+    "reason_power off": "Kapatma",
+    "reason_power off (fast startup)": "Kapatma (hızlı başlatma)",
+    "reason_restart": "Yeniden başlatma",
+    "reason_shutdown or restart": "Kapatma veya yeniden başlatma",
+    "reason_shutdown": "Kapanma",
+    "reason_unexpected": "Beklenmedik kapanma",
+    "reason_logoff": "Oturum kapatma",
+    "reason_close_request": "Kapatma isteği",
+    "reason_unknown": "Bilinmiyor",
     "category_Development": "Geliştirme",
     "category_Browser": "Tarayıcı",
     "category_Chat and AI": "Sohbet ve YZ",
@@ -300,11 +385,31 @@ class Locale:
         sign = "+" if round(share * 100) > 0 else "−" if round(share * 100) < 0 else ""
         return sign + self.percent(abs(share))
 
-    def tracked(self, covered: float, signed_in: float, uncertain: bool) -> str:
-        """Share of the signed-in time in which the tracker ran, as in run.py --sessions."""
-        if not signed_in:
+    def tracked(self, coverage: Coverage) -> str:
+        if not coverage.trackable_seconds:
             return NO_VALUE
-        return self.percent(covered / signed_in, at_most=uncertain)
+        share = coverage.covered_seconds / coverage.trackable_seconds
+        return self.percent(share, at_most=coverage.uncertain)
+
+    def at_least(self, seconds: float, uncertain: bool) -> str:
+        return ("≥" if uncertain else "") + self.duration(seconds)
+
+    def times(self, count: int) -> str:
+        return self.text("one_time" if count == 1 else "many_times", count=count)
+
+    def reason(self, reason: str | None) -> str:
+        """Why the computer, a session or the tracker started or stopped."""
+        key = f"reason_{reason or 'unknown'}"
+        # Better the recorded text than no page, if a later version stores new reasons.
+        return self.text(key) if key in self._texts else str(reason)
+
+    def span(
+        self, start: datetime | None, end: datetime | None, in_progress: bool, day: date
+    ) -> str:
+        """From start to end, with the date if it is not the given day. None is unknown."""
+        first = self.moment(start, day) if start else "?"
+        last = self.moment(end, day) if end else "?"
+        return f"{first} – {self.text('now') if in_progress else last}"
 
     def number(self, value: int) -> str:
         text = f"{value:,}"
@@ -334,10 +439,10 @@ class Locale:
     def clock(self, time: datetime) -> str:
         return f"{time.astimezone():%H:%M}"
 
-    def moment(self, time: datetime, today: date) -> str:
-        """The clock, with the day if it is not today."""
-        day = time.astimezone().date()
-        return self.clock(time) if day == today else f"{self.short_day(day, today)} {self.clock(time)}"
+    def moment(self, time: datetime, day: date) -> str:
+        """The clock, with the date if it is not the given day."""
+        own = time.astimezone().date()
+        return self.clock(time) if own == day else f"{self.short_day(own, day)} {self.clock(time)}"
 
     def _date(self, day: date, with_year: bool = True) -> str:
         text = f"{day.day} {_MONTHS[self.language][day.month - 1]}"

@@ -114,10 +114,10 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
 4. **Summary (no card, on the page background)**: label + hero number (56px)
    on the left; stat row on the right.
    - Day: Idle, Locked, App switches, Tracked % (tracked time ÷ signed-in
-     time). An app switch is a change of the app between consecutive active
-     intervals of a day. System processes and `explorer.exe` are skipped:
+     time, both since the first record ever). An app switch is a change of the
+     app between consecutive active intervals of a day. System processes and `explorer.exe` are skipped:
      Code → Start menu → Chrome is one switch.
-   - Week: Daily average, Idle, App switches.
+   - Week: Daily average (days with a record, without today), Idle, App switches.
 5. **Day only: "How the day went" state strip** (card): 00–24 h, one block per
    state run, placed at its real time, 2px gaps, hour labels 00/06/12/18/24,
    legend with totals per state. "Asleep or off" is passive time plus time in
@@ -140,11 +140,12 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
 ## Page: Reports
 
 - Range control 7 / 30 / 90 days next to the title.
-- Stat tiles: Total active (with change vs previous period), Daily average,
+- Stat tiles: Total active (with change vs previous period, if at least half
+  of its days have a record), Daily average (days with a record, without today),
   Tracked %, Busiest day, Idle share.
 - **Active time per day**: one bar per day (Active blue). Y axis and days
-  without a record as in the weekly chart; such days do not count in the average.
-  Solid average line in ink colour with a label "Average 6h 05m".
+  without a record as in the weekly chart. Solid average line in ink colour
+  behind the bars. The legend names its value: "Average 6h 05m".
 - **Last 7 days**: table – Day (weekday + date), a proportional bar, Active.
 
 ## Page: System history
@@ -156,8 +157,11 @@ disabled on today), then on the right: tracker status, Day|Week, EN|TR, theme.
   Tracked %.
 - **Computer on** table: Period, Started by (full boot / fast startup),
   Ended by (power off / restart / still running).
+- **Sessions** table: Period, Duration, Ended by.
+- **Sleep and wake-up** table: Asleep from, Woke up, Duration.
 - **Why the tracker stopped** table: When, Reason, Last record (good icon +
-  "Closed cleanly" or warning icon + "N intervals estimated").
+  "Closed cleanly" or warning icon + "1 interval estimated").
+- All values are those of `run.py --sessions`.
 
 ## Charts: interaction and accessibility (all charts)
 

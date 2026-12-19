@@ -217,7 +217,10 @@ def week_table(rows: list[WeekRow], today: date, locale: Locale) -> str:
 # Active time of 7, 30 or 90 days
 
 
-def trend_chart(rows: list[DayRow], average: float, today: date, locale: Locale) -> str:
+def trend_chart(
+    rows: list[DayRow], average: float | None, today: date, locale: Locale
+) -> str:
+    """The average line lies behind the bars, and the legend names its value."""
     axis = axis_hours(max(active or 0 for _, active in rows))
     bars = []
     for index, (day, active) in enumerate(rows):
@@ -228,7 +231,10 @@ def trend_chart(rows: list[DayRow], average: float, today: date, locale: Locale)
         text = locale.text("state_none") if active is None else locale.duration(active)
         side = _side((index + 0.5) / len(rows) * 100)
         bars.append(_mark(f"{locale.short_day(day, today)}: {text}", side, "", bar))
-    line = escape(locale.text("average", duration=locale.duration(average)))
+    line = ""
+    if average is not None:
+        bottom = average / (axis[-1] * 3600)
+        line = f'<div class="stt-average" aria-hidden="true" style="bottom:{bottom:.2%}"></div>'
     return _plot(
         bars,
         f"stt-trend stt-trend-{len(rows)}",
@@ -236,9 +242,15 @@ def trend_chart(rows: list[DayRow], average: float, today: date, locale: Locale)
         _hour_ticks(axis, locale),
         [locale.plain_day(rows[0][0], today), locale.plain_day(rows[-1][0], today)],
         locale.text("per_day"),
-        f'<div class="stt-average" aria-hidden="true" '
-        f'style="bottom:{average / (axis[-1] * 3600):.2%}"><span>{line}</span></div>',
+        line,
     )
+
+
+def trend_legend(average: float | None, locale: Locale) -> str:
+    items = [(_chip(_state_color("active")), locale.text("state_active"), None)]
+    if average is not None:
+        items.append((_chip("", " stt-line"), locale.text("average"), locale.duration(average)))
+    return _legend(items)
 
 
 def trend_table(rows: list[DayRow], today: date, locale: Locale) -> str:
@@ -341,7 +353,7 @@ def _plot(
     ticks: list[tuple[float, str]],
     labels: list[str],
     name: str,
-    overlay: str = "",
+    behind: str = "",
 ) -> str:
     """ticks: (share of the height, text), beginning with the base line."""
     axis = "".join(f'<span style="bottom:{at:.2%}">{text}</span>' for at, text in ticks)
@@ -350,9 +362,9 @@ def _plot(
     return (
         f'<div class="stt-plot" style="height:{height}px">'
         f'<div class="stt-axis stt-num" aria-hidden="true">{axis}</div>'
-        f'<div class="stt-area"><div aria-hidden="true">{grid}</div>'
+        f'<div class="stt-area"><div aria-hidden="true">{grid}</div>{behind}'
         f'<div class="stt-bars {layout}" role="group" aria-label="{escape(name)}">'
-        f"{''.join(bars)}</div>{overlay}</div></div>"
+        f"{''.join(bars)}</div></div></div>"
         f'<div class="stt-labels stt-num {layout}" aria-hidden="true">{below}</div>'
     )
 

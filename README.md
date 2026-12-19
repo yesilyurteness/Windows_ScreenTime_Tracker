@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v0.3. Starts at sign-in and restarts after a crash. Foreground app and active/idle/passive/locked tracking, lock, sleep and shutdown events, Windows Event Log import, SQLite storage, and CLI reports for daily usage and sessions.**
+**Status: v1.0 is complete. The tracker starts at sign-in, records active, idle and locked time per application together with sleep and shutdown events, and restarts after a crash. A local dashboard and CLI reports show the results.**
 
 ## Overview
 
@@ -123,16 +123,15 @@ Local storage is not encrypted. Other software running under your Windows accoun
 - Install, uninstall, start and stop scripts
 - Exact dependency versions in `requirements-lock.txt`
 
-### v1.0 — Dashboard & reporting (🔲 planned)
+### v1.0 — Dashboard & reporting (✅ done)
 
 - Screen time page for a day or a week: active and idle time, day timeline, applications and categories
 - Application categories and editable display names
 - Desktop shortcut, English and Turkish, light and dark theme
 - Reports for 7, 30 and 90 days
 - System and session history
-- CSV export
 
-v1.0 is complete when:
+With v1.0:
 
 - The tracker starts at logon and keeps running while the dashboard is closed.
 - The foreground application is detected correctly, with active and idle time separated.
@@ -142,6 +141,7 @@ v1.0 is complete when:
 
 ### v1.x — Advanced features (🔲 planned)
 
+- CSV export
 - Daily and weekly goals, period comparison and trends
 - Data retention settings, backup and restore
 - Optional packaging as a Windows application
@@ -226,13 +226,21 @@ powershell -ExecutionPolicy Bypass -File scripts\install_dashboard_shortcut.ps1
 | Open with messages in the terminal | `.venv\Scripts\python run.py --dashboard` |
 | Remove the shortcut | `powershell -ExecutionPolicy Bypass -File scripts\uninstall_dashboard_shortcut.ps1` |
 
-- The Screen Time page shows one day or one week (Monday to Sunday). Reports and System history are in the menu, but they are not available yet.
-- The dashboard runs at `http://127.0.0.1:8517`. Its server ends by itself about two minutes after the last tab is closed. Opening it again while it runs only opens a new tab.
+The dashboard has three pages:
+
+- **Screen Time** shows one day or one week (Monday to Sunday): active and idle time, the course of the day, categories and the most used applications.
+- **Reports** shows the last 7, 30 or 90 days with the active time per day, the daily average and a comparison with the previous period.
+- **System history** shows when the computer was on, your sessions, sleep and why the tracker stopped. These are the values of `--sessions` for one day.
+
+Good to know:
+
+- The dashboard runs at `http://127.0.0.1:8517`. Its server ends by itself about two minutes after the last tab is closed. Opening it again while it runs only opens a new tab. After an update of the code, the server also ends by itself within seconds: open the dashboard again.
 - The page does not refresh by itself. Reload it (F5) for new data, which can be up to 15 seconds old. The running interval is counted up to its last checkpoint, so the newest minute may be missing.
-- The date and the view are part of the address, so a view can be bookmarked. Language and theme are remembered.
+- The date, the view and the range are part of the address, so a view can be bookmarked. Language and theme are remembered.
 - "Asleep or off" is passive time, plus time in which the Event Log shows that the computer was off. "No record" is time that nothing is known about, for example because the tracker did not run.
 - "App switches" counts changes between applications in active use. Windows shell processes and File Explorer are skipped, because they appear briefly while you switch.
-- "Tracked" is the part of your signed-in time that the tracker covered, as in `--sessions`. `≤` means that the signed-in time is only known as a minimum.
+- The daily average covers days with a record, but not today, because the day is not over. The change against the previous period is only shown if at least half of its days have a record.
+- "Tracked" is the part of your signed-in time that the tracker covered, as in `--sessions`. Time before the first record ever does not count. `≤` means that the signed-in time is only known as a minimum.
 - "Other apps" in the list of most used applications combines those with less than one minute. In the charts they keep their own category. The category "Other" is for applications without a category.
 
 **Categories and names**
@@ -338,7 +346,7 @@ Tracker stops
 ```
 
 - `?` means that the time is unknown. After an unexpected shutdown, or if no stop was logged (`unknown end`), the last recorded activity is shown instead, and durations count up to it as "at least".
-- "Tracker running" is the part of your signed-in time that the tracker covered, including sleep.
+- "Tracker running" is the part of your signed-in time that the tracker covered, including sleep. Time before the first record ever does not count.
 - "Tracker stops" lists stops caused by Windows and stops with an estimated end, not Ctrl+C. The reason comes from an Event Log entry between 10 seconds before and 60 seconds after the stop. The stored record is not changed. `unknown` means that nothing matches, for example because only the terminal was closed.
 
 To import the events without a report:

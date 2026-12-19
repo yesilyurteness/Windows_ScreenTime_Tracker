@@ -143,7 +143,7 @@ def test_unexpected_stop_has_no_exact_end():
     assert (stop.recorded_as, stop.reason) == ("estimated", "unexpected")
     text = format_sessions(day)
     assert "unexpected shutdown, last sign of activity 11:20" in text
-    assert "at least 3 h 19 min signed in" in text
+    assert "at least 2 h 50 min signed in since the first record" in text
 
 
 def test_missing_stop_event_is_an_unknown_end():
@@ -311,3 +311,50 @@ def test_off_periods_need_a_known_stop():
     ]
     history = build_history(events, [], A_WEEK_LATER)
     assert off_periods(history) == [(at("17:00:10"), at("07:00", 6))]
+
+
+@pytest.mark.parametrize(
+    ("first", "trackable", "text"),
+    [
+        (at("12:00", 4), 9 * 3600 - 60, "8 h 59 min signed in (33%)"),
+        (at("14:00"), 3 * 3600, "3 h 0 min signed in since the first record (100%)"),
+        (at("09:00", 6), 0, "0 min, the first record is later"),
+    ],
+)
+def test_time_before_the_first_record_is_not_expected_to_be_tracked(first, trackable, text):
+    used = [tracked("14:00", "17:00")] if trackable else []
+    day = report_day(DAY, build_history([*BOOT, *POWER_OFF], used, A_WEEK_LATER, first))
+    assert day.session_seconds == 9 * 3600 - 60
+    assert day.trackable_seconds == trackable
+    assert text in format_sessions(day)
+
+
+def test_without_any_record_nothing_could_be_tracked():
+    day = report([*BOOT, *POWER_OFF])
+    assert (day.trackable_seconds, day.covered_seconds) == (0, 0)
+    assert not day.trackable_uncertain
+
+
+def test_unknown_start_before_the_first_record_is_not_uncertain():
+    events = [log("os_stop", "17:00"), log("logoff", "16:59"), log("resume", "08:00")]
+    intervals = [tracked("12:00", "16:59")]
+    day = report(events, intervals)
+    assert day.session_uncertain
+    assert day.trackable_seconds == day.covered_seconds
+
+
+def test_sleeps_and_empty_days():
+    history = build_history(
+        [*BOOT, log("suspend", "12:00"), log("resume", "12:30"), *POWER_OFF], [], A_WEEK_LATER
+    )
+    (sleep,) = report_day(DAY, history).sleeps
+    assert (sleep.start, sleep.end) == (at("12:00"), at("12:30"))
+    assert not report_day(DAY, history).is_empty
+    assert report_day(date(2026, 1, 6), history).is_empty
+
+
+def test_span_duration():
+    day = report([*BOOT, *POWER_OFF])
+    assert day.sessions[0].seconds == 9 * 3600 - 60
+    assert not day.sessions[0].is_uncertain
+    assert report(POWER_OFF).sessions[0].is_uncertain

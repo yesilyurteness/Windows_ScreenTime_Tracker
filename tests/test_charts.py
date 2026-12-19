@@ -121,7 +121,16 @@ def test_trend_marks_days_and_average():
     assert all('tabindex="0"' in mark and "aria-label=" in mark for mark in marks(html))
     assert len(heights(html)) == 2
     assert "5 Oca Pzt: 1 sa 00 dk" in html and "6 Oca Sal: Kayıt yok" in html
-    assert "bottom:75.00%" in html and "Ortalama 1 sa 30 dk" in html
+    # The line is drawn first, so it lies behind the bars, and it has no text on the plot.
+    assert 'style="bottom:75.00%"></div>' in html and "Ortalama" not in html
+    assert html.index("stt-average") < html.index("stt-mark")
+    legend = charts.trend_legend(5400, TR)
+    assert "stt-line" in legend and "Ortalama" in legend and "1 sa 30 dk" in legend
+
+
+def test_trend_without_an_average_has_no_line():
+    assert "stt-average" not in charts.trend_chart([(DAY, 3600)], None, DAY, EN)
+    assert "stt-line" not in charts.trend_legend(None, EN)
 
 
 def test_trend_tables_begin_with_the_newest_day():

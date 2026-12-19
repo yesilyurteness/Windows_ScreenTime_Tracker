@@ -6,7 +6,7 @@ import streamlit as st
 
 from app.dashboard import components, data, theme
 from app.dashboard.layout import show
-from app.dashboard.views import coming_soon, reports, screen_time
+from app.dashboard.views import reports, screen_time, system_history
 from app.dashboard.settings import Settings
 from app.utils.config import ConfigError
 
@@ -34,7 +34,7 @@ def main() -> None:
         reports.render(context, opened)
 
     def show_system_history() -> None:
-        coming_soon.render(context, "nav_system")
+        system_history.render(context, opened)
 
     # No icons here: Streamlit would download them from Google. The style sheet adds them.
     pages = [

@@ -61,6 +61,15 @@ class Span:
     end_reason: str | None = None
     start_detail: str | None = None
 
+    @property
+    def seconds(self) -> float:
+        return (self.last_known - self.first_known).total_seconds()
+
+    @property
+    def is_uncertain(self) -> bool:
+        """The real duration can be longer."""
+        return self.start is None or self.end is None
+
 
 @dataclass(frozen=True)
 class Sleep:
@@ -83,6 +92,7 @@ class History:
     locks: list[datetime]
     stops: list[TrackerStop]
     intervals: list[Interval]
+    first_record: datetime | None  # When the tracker recorded for the first time ever.
 
 
 @dataclass(frozen=True)
@@ -94,19 +104,37 @@ class DayReport:
     sessions: list[Span]
     session_seconds: float
     session_uncertain: bool  # The real duration can be longer.
-    covered_seconds: float  # Part of the sessions in which the tracker was running.
-    sleep_count: int
+    # The part of the sessions since the first record, and how much of it was tracked.
+    trackable_seconds: float
+    trackable_uncertain: bool
+    covered_seconds: float
+    sleeps: list[Sleep]
     sleep_seconds: float
     sleep_uncertain: bool
     lock_count: int
     locked_seconds: float
     stops: list[TrackerStop]
 
+    @property
+    def sleep_count(self) -> int:
+        return len(self.sleeps)
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing is known about the day."""
+        return not (self.os_runs or self.sleeps or self.lock_count or self.stops)
+
 
 def build_history(
-    events: Iterable[StoredEvent], intervals: list[Interval], now: datetime
+    events: Iterable[StoredEvent],
+    intervals: list[Interval],
+    now: datetime,
+    first_record: datetime | None = None,
 ) -> History:
-    """Interpret all events. Their order does not matter."""
+    """Interpret all events. Their order does not matter.
+
+    first_record is needed if the intervals are only a part of the stored ones.
+    """
     events = sorted(events, key=_time)
     # Other sources describe the same facts, but only while the tracker was running.
     logged = [event for event in events if event.source == EVENTLOG]
@@ -118,6 +146,8 @@ def build_history(
         locks=[event.time_utc for event in events if event.event_type == LOCK],
         stops=_find_stops(events, logged, intervals, runs),
         intervals=intervals,
+        first_record=first_record
+        or min((item.start_time_utc for item in intervals), default=None),
     )
 
 
@@ -133,18 +163,28 @@ def report_day(day: date, history: History) -> DayReport:
     sessions = [s for s in history.sessions if overlaps(s.first_known, s.last_known)]
     sleeps = [s for s in history.sleeps if overlaps(s.start, s.end or s.start)]
     intervals = [i for i in history.intervals if overlaps(i.start_time_utc, i.end_time_utc)]
+    # Before the first record there was no tracker that could have covered anything.
+    first = history.first_record
+    trackable = [s for s in sessions if first and s.last_known > first]
     return DayReport(
         day=day,
         os_runs=[run for run in history.os_runs if overlaps(run.first_known, run.last_known)],
         sessions=sessions,
         session_seconds=sum(seconds(s.first_known, s.last_known) for s in sessions),
-        session_uncertain=any(s.start is None or s.end is None for s in sessions),
+        session_uncertain=any(s.is_uncertain for s in sessions),
+        trackable_seconds=sum(
+            seconds(max(s.first_known, first), s.last_known) for s in trackable
+        ),
+        # An unknown start does not matter if the first record is later.
+        trackable_uncertain=any(
+            s.end is None or (s.start is None and s.first_known > first) for s in trackable
+        ),
         covered_seconds=sum(
             seconds(max(i.start_time_utc, s.first_known), min(i.end_time_utc, s.last_known))
             for s in sessions
             for i in intervals
         ),
-        sleep_count=len(sleeps),
+        sleeps=sleeps,
         sleep_seconds=sum(seconds(s.start, s.end) for s in sleeps if s.end),
         sleep_uncertain=any(s.end is None for s in sleeps),
         lock_count=sum(start <= time < end for time in history.locks),

@@ -74,6 +74,7 @@ _ICONS = {
     "computer": "<rect x='3' y='4' width='18' height='12' rx='2'/><path d='M8 20h8M12 16v4'/>",
     "hourglass": "<path d='M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4'/>",
     "warning": "<path d='M12 3l10 18H2zM12 10v4M12 18h.01'/>",
+    "check": "<path d='M5 12l4 4 10-10'/>",
     "moon": "<path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/>",
     "sun": "<circle cx='12' cy='12' r='4'/><path d='M12 2v2M12 20v2M4.9 4.9l1.4 1.4"
     "M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4'/>",
@@ -203,8 +204,8 @@ _CSS = """
 [class*="st-key-head_"] { gap: 8px; }
 [class*="st-key-head_"] > :first-child { flex: 1 1 200px; }
 .stApp [class*="st-key-head_"] .stButton button { min-height: 36px; padding: 0 14px; }
-.st-key-pair { gap: 24px; }
-.st-key-pair > * { flex: 1 1 360px; min-width: 0; }
+[class*="st-key-pair"] { gap: 24px; }
+[class*="st-key-pair"] > * { flex: 1 1 360px; min-width: 0; }
 .stApp .stt-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 8px 0;
   padding: 0; list-style: none; }
 .stApp .stt-legend li { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0;
@@ -227,6 +228,7 @@ _CSS = """
 .stt-strip { position: relative; height: 44px; margin-top: 10px; }
 .stt-strip .stt-mark { position: absolute; top: 0; height: 100%; min-width: 1px;
   border-radius: 2px; }
+.st-key-card_states .stt-strip { height: 56px; }
 .stt-hours { position: relative; height: 20px; margin-top: 6px; font-size: 13px;
   color: var(--muted); }
 .stt-hours span { position: absolute; transform: translateX(-50%); }
@@ -258,10 +260,8 @@ _CSS = """
 .stt-labels.stt-trend { justify-content: space-between; font-size: 13px; }
 .stt-labels.stt-trend span { flex: none; }
 .stt-average { position: absolute; left: 0; right: 0; transform: translateY(50%);
-  border-top: 2px solid var(--ink); pointer-events: none; }
-.stt-average span { position: absolute; right: 0; bottom: 5px; padding: 2px 8px;
-  border-radius: 4px; background: var(--card); color: var(--ink); font-size: 13px;
-  font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  border-top: 2px solid var(--ink); }
+.stt-line { width: 18px; height: 2px; border-radius: 0; background: var(--ink); }
 .stt-share { margin-bottom: 14px; font-size: 15px; }
 .stt-share > div:first-child { display: flex; justify-content: space-between;
   margin-bottom: 6px; }
@@ -287,6 +287,9 @@ _CSS = """
 .stt-recent .stt-bar { height: 8px; border-radius: 4px; }
 .stt-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
+.stt-table .stt-icon { width: 16px; height: 16px; }
+.stt-table .stt-check { background: var(--good); }
+.stt-table .stt-warning { background: var(--warning); }
 .stt-table small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 """
 
@@ -294,7 +297,7 @@ _CSS = """
 def css(theme: str) -> str:
     tokens = " ".join(f"--{name}: {value};" for name, value in TOKENS[theme].items())
     nav = '[data-testid="stSidebarNavItems"] li:nth-child({}) a::before'
-    icons = {f".stt-{name}": name for name in ("clock", "hourglass", "warning")}
+    icons = {f".stt-{name}": name for name in ("check", "clock", "hourglass", "warning")}
     icons |= {nav.format(place): name for place, name in enumerate(_NAV_ICONS, start=1)}
     icons |= {
         ".st-key-icon_previous button::before": "previous",

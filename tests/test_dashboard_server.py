@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import socket
 import subprocess
 import sys
@@ -168,7 +169,7 @@ from app.utils.config import Config
 webbrowser.open = lambda url: None
 instance.DASHBOARD_MUTEX_NAME = sys.argv[1]
 server.PORT = int(sys.argv[2])
-server.GRACE_SECONDS = 2
+server.GRACE_SECONDS = float(sys.argv[5])
 server.END_TIMEOUT_SECONDS = 2
 if sys.argv[4] == "hangs":
     asyncio.base_events.Server.wait_closed = lambda self: asyncio.Event().wait()
@@ -177,25 +178,95 @@ print(server.open_dashboard(Config(1, 60, 60, "127.0.0.1", folder / "data", fold
 """
 
 
-@pytest.mark.parametrize("shutdown", ["normal", "hangs"])
-def test_real_server_ends_without_a_tab(tmp_path, instance_names, shutdown):
-    """If a closing tab resets its connection, asyncio can wait for it forever."""
+def start_real_server(project, folder, mutex, shutdown="normal", grace=2):
+    """Returns the process once it answers."""
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
+    arguments = [mutex, str(port), str(folder), shutdown, str(grace)]
     process = subprocess.Popen(
-        [sys.executable, "-c", REAL_SERVER, instance_names[2], str(port), str(tmp_path), shutdown],
-        cwd=PROJECT,
+        [sys.executable, "-c", REAL_SERVER, *arguments],
+        cwd=project,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    deadline = time.monotonic() + 30
+    while not server.is_healthy(f"http://127.0.0.1:{port}/"):
+        if time.monotonic() >= deadline or process.poll() is not None:
+            process.kill()
+            pytest.fail(process.communicate()[0].decode(errors="replace"))
+        time.sleep(0.1)
+    return process
+
+
+@pytest.mark.parametrize("shutdown", ["normal", "hangs"])
+def test_real_server_ends_without_a_tab(tmp_path, instance_names, shutdown):
+    """If a closing tab resets its connection, asyncio can wait for it forever."""
+    process = start_real_server(PROJECT, tmp_path, instance_names[2], shutdown)
     try:
-        url = f"http://127.0.0.1:{port}/"
-        deadline = time.monotonic() + 30
-        while not server.is_healthy(url) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert time.monotonic() < deadline
         assert process.wait(30) == 0
     finally:
         process.kill()
         process.communicate()
+
+
+def test_real_server_ends_when_the_code_changes(tmp_path, instance_names):
+    """Streamlit reads main.py again for every page, but the modules it imports stay in memory.
+
+    After an update, the new main.py then fails with the old modules, and the shortcut only
+    opens another tab of that server. The next start must get a new one.
+    """
+    project = tmp_path / "project"
+    ignored = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(PROJECT / "app", project / "app", ignore=ignored)
+    shutil.copytree(PROJECT / ".streamlit", project / ".streamlit")
+    process = start_real_server(project, tmp_path, instance_names[2], grace=1000)
+    try:
+        time.sleep(3)
+        assert process.poll() is None
+        layout = project / "app" / "dashboard" / "layout.py"
+        layout.write_text(layout.read_text(encoding="utf-8") + "\nNEW = 1\n", encoding="utf-8")
+        assert process.wait(15) == 0
+    finally:
+        process.kill()
+        process.communicate()
+    log = (tmp_path / "logs" / server.LOG_FILE_NAME).read_text(encoding="utf-8")
+    assert "The code has changed" in log
+
+
+def test_code_state_sees_changed_new_and_removed_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_CODE_DIR", tmp_path)
+    first = tmp_path / "a.py"
+    first.write_text("1")
+    states = [server._code_state()]
+    (tmp_path / "b.py").write_text("1")
+    states.append(server._code_state())
+    first.write_text("12")
+    states.append(server._code_state())
+    first.unlink()
+    states.append(server._code_state())
+    assert all(before != after for before, after in zip(states, states[1:]))
+    (tmp_path / "notes.txt").write_text("1")
+    assert server._code_state() == states[-1]
+
+
+PAGE_ERROR = """
+import sys
+from pathlib import Path
+from app.dashboard import server
+from app.utils.logger import setup_logging
+setup_logging(Path(sys.argv[1]), file_name=server.LOG_FILE_NAME)
+server._log_page_errors()
+from streamlit.error_util import handle_uncaught_app_exception
+try:
+    raise KeyError("example")
+except KeyError as error:
+    handle_uncaught_app_exception(error)
+"""
+
+
+def test_errors_of_a_page_are_in_the_log(tmp_path):
+    """Streamlit only writes them to the console, which the shortcut does not have."""
+    subprocess.run([sys.executable, "-c", PAGE_ERROR, str(tmp_path)], cwd=PROJECT, check=True)
+    log = (tmp_path / server.LOG_FILE_NAME).read_text(encoding="utf-8")
+    assert "Traceback" in log and "KeyError: 'example'" in log
