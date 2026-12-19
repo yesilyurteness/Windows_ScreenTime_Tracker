@@ -9,6 +9,7 @@ from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 
 from app.tracker.intervals import ESTIMATED, LOCKED, Interval
 from app.tracker.system_monitor import (
@@ -154,6 +155,18 @@ def report_day(day: date, history: History) -> DayReport:
         ),
         stops=[stop for stop in history.stops if start <= stop.time < end],
     )
+
+
+def off_periods(history: History) -> list[tuple[datetime, datetime]]:
+    """From each known stop of the computer to its next start.
+
+    After an unexpected shutdown the stop is unknown, so there is no period.
+    """
+    return [
+        (run.end, following.first_known)
+        for run, following in pairwise(history.os_runs)
+        if run.end is not None
+    ]
 
 
 def _find_os_runs(

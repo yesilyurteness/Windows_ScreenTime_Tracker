@@ -1,0 +1,43 @@
+# Streamlit options of the dashboard. Start it with run.py --dashboard, which also sets the
+# address from config.yaml (loopback only) and the port.
+
+[server]
+address = "127.0.0.1"
+headless = true
+enableStaticServing = true
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"
+
+# The design is in app/dashboard/theme.py. Fixed, so that the browser setting has no effect.
+[theme]
+base = "light"
+font = "'IBM Plex Sans', sans-serif"
+primaryColor = "#151A22"
+backgroundColor = "#F5F6F8"
+textColor = "#151A22"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Regular.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Medium.woff2"
+weight = 500
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-SemiBold.woff2"
+weight = 600
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Bold.woff2"
+weight = 700

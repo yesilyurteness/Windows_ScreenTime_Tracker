@@ -1,7 +1,9 @@
-"""Entry point for the screen time tracker."""
+"""Entry point for the screen time tracker and the dashboard."""
 
 import argparse
+import ctypes
 import logging
+import os
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ from app.utils.logger import (
 PROJECT_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = PROJECT_DIR / "config.yaml"
 MAX_REPORT_DAYS = 366
+_MB_ICONERROR = 0x10
 
 logger = logging.getLogger("screen_time_tracker")
 
@@ -42,6 +45,7 @@ try:
     from app.analytics.reports import format_sessions, format_summary
     from app.analytics.sessions import build_history, report_day
     from app.analytics.usage import summarize_day
+    from app.dashboard import server
     from app.database.connection import (
         DATABASE_ERRORS,
         DB_FILE_NAME,
@@ -103,6 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run the tracker and restart it after a crash (used by the autostart task)",
     )
+    modes.add_argument(
+        "--dashboard",
+        action="store_true",
+        help="open the dashboard in the browser; its server ends after the last tab is closed",
+    )
     days = parser.add_mutually_exclusive_group()
     days.add_argument(
         "--date",
@@ -130,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         return stop_tracker()
     if args.supervise:
         return start_supervisor()
+    if args.dashboard:
+        return start_dashboard()
     if not (args.summary or args.import_events or args.sessions or args.status):
         return start_tracker(args.verbose)
 
@@ -200,6 +211,36 @@ def start_supervisor() -> int:
     except Exception:
         logger.exception("Supervisor ended by an unexpected error")
         return 1
+
+
+def start_dashboard() -> int:
+    problems = find_problems(PROJECT_DIR)
+    if problems:
+        return _report_dashboard_errors(problems)
+    try:
+        config = load_config(CONFIG_PATH)
+    except ConfigError as error:
+        return _report_dashboard_errors([f"Configuration error: {error}"])
+
+    os.chdir(PROJECT_DIR)  # Streamlit looks for .streamlit in the current folder.
+    try:
+        result = server.open_dashboard(config)
+    except Exception as error:
+        logger.exception("Dashboard ended by an unexpected error")
+        return _report_dashboard_errors([f"Unexpected error: {type(error).__name__}"])
+    if result is server.Result.FAILED:
+        error = f"The server does not answer. Port {server.PORT} may be used by another program."
+        return _report_dashboard_errors([error])
+    return 0
+
+
+def _report_dashboard_errors(errors: list[str]) -> int:
+    """The shortcut has no console, so the reason is also shown in a window."""
+    code = report_startup_errors(errors, server.LOG_FILE_NAME)
+    if sys.stderr is None:
+        text = "\n".join(["The dashboard cannot be opened.", "", *errors])
+        ctypes.windll.user32.MessageBoxW(None, text, "Screen Time", _MB_ICONERROR)
+    return code
 
 
 def stop_tracker() -> int:

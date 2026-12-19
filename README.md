@@ -66,7 +66,7 @@ flowchart LR
 - Only the System log is read, never the Security log.
 - Whether the foreground application plays sound is checked every second, but only the resulting active/idle state is stored.
 - All data stays on your computer. The application sends nothing over the internet.
-- The dashboard is limited to the local machine (`127.0.0.1`).
+- The dashboard is limited to the local machine (`127.0.0.1`). It opens the database read-only, loads its font from the project folder, and Streamlit usage statistics are turned off.
 - Logs contain no process names, window titles or typed text. The path of your Windows profile, which contains your user name, is written as `%USERPROFILE%`, also in error details.
 - No administrator rights are required.
 
@@ -83,8 +83,8 @@ Local storage is not encrypted. Other software running under your Windows accoun
 | ctypes | Direct Windows API calls where needed |
 | SQLite | Local database |
 | SQLAlchemy 2.x | Database models and access |
-| Streamlit | Dashboard |
-| Plotly | Interactive charts |
+| Streamlit | Dashboard, with charts in plain HTML and CSS |
+| Plotly | Installed for later reports, not used yet |
 | pandas | Reporting and data analysis |
 | PyYAML | Configuration file |
 | pytest | Automated tests |
@@ -125,9 +125,11 @@ Local storage is not encrypted. Other software running under your Windows accoun
 
 ### v1.0 — Dashboard & reporting (🔲 planned)
 
-- Overview, per-application usage and active/idle breakdown
-- Daily, weekly and monthly filters
-- Timeline and session history
+- Screen time page for a day or a week: active and idle time, day timeline, applications and categories
+- Application categories and editable display names
+- Desktop shortcut, English and Turkish, light and dark theme
+- Reports for 7, 30 and 90 days
+- System and session history
 - CSV export
 
 v1.0 is complete when:
@@ -140,25 +142,27 @@ v1.0 is complete when:
 
 ### v1.x — Advanced features (🔲 planned)
 
-- Application categories and editable display names
 - Daily and weekly goals, period comparison and trends
 - Data retention settings, backup and restore
 - Optional packaging as a Windows application
 
 ## Project structure
 
-Modules without a working implementation yet are placeholders.
+Modules without a working implementation yet are placeholders. The design of the dashboard is described in [docs/DESIGN.md](docs/DESIGN.md).
 
 ```text
 windows-screen-time-tracker/
 ├── app/
 │   ├── tracker/        # Tracking loop, supervisor, foreground, idle, audio, system events, Event Log
 │   ├── database/       # Connection, models, repository, migrations
-│   ├── analytics/      # Usage, session and report calculations
-│   ├── dashboard/      # Streamlit components, charts and pages
+│   ├── analytics/      # Usage, activity, category, session and report calculations
+│   ├── dashboard/      # Dashboard server, pages, charts, texts and font
 │   └── utils/          # Configuration, logging, startup check, autostart status, time helpers
-├── scripts/            # PowerShell start and autostart scripts
+├── config/             # Default application categories and names
+├── docs/               # Dashboard design
+├── scripts/            # PowerShell start, autostart and shortcut scripts
 ├── tests/              # pytest tests
+├── .streamlit/         # Streamlit options of the dashboard
 ├── config.yaml         # Application settings
 ├── requirements.txt    # Runtime dependencies with minimum versions
 ├── requirements-lock.txt  # Exact tested versions, used for the installation
@@ -207,6 +211,45 @@ Without `-StartNow`, the tracker starts the next time you sign in. Administrator
 - The task runs without a time limit and also on battery power.
 
 If the tracker does not run, look at `tracker.log` and `supervisor.log` in the [log folder](#configuration--data-location). Errors that occur before the configuration is read are always logged in the default folder.
+
+### Dashboard
+
+Create the desktop shortcut "Screen Time" once, then double-click it to open the dashboard in your default browser:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_dashboard_shortcut.ps1
+```
+
+| Action | Command |
+| --- | --- |
+| Open without the shortcut | `powershell -ExecutionPolicy Bypass -File scripts\start_dashboard.ps1` |
+| Open with messages in the terminal | `.venv\Scripts\python run.py --dashboard` |
+| Remove the shortcut | `powershell -ExecutionPolicy Bypass -File scripts\uninstall_dashboard_shortcut.ps1` |
+
+- The Screen Time page shows one day or one week (Monday to Sunday). Reports and System history are in the menu, but they are not available yet.
+- The dashboard runs at `http://127.0.0.1:8517`. Its server ends by itself about two minutes after the last tab is closed. Opening it again while it runs only opens a new tab.
+- The page does not refresh by itself. Reload it (F5) for new data, which can be up to 15 seconds old. The running interval is counted up to its last checkpoint, so the newest minute may be missing.
+- The date and the view are part of the address, so a view can be bookmarked. Language and theme are remembered.
+- "Asleep or off" is passive time, plus time in which the Event Log shows that the computer was off. "No record" is time that nothing is known about, for example because the tracker did not run.
+- "App switches" counts changes between applications in active use. Windows shell processes and File Explorer are skipped, because they appear briefly while you switch.
+- "Tracked" is the part of your signed-in time that the tracker covered, as in `--sessions`. `≤` means that the signed-in time is only known as a minimum.
+- "Other apps" in the list of most used applications combines those with less than one minute. In the charts they keep their own category. The category "Other" is for applications without a category.
+
+**Categories and names**
+
+The default categories are in `config/categories.yaml`. To change them, edit `categories.yaml` in the [data folder](#configuration--data-location), which is created when the dashboard starts for the first time. Your entries win over the defaults:
+
+```yaml
+categories:
+  Development:
+    - example.exe
+names:
+  example.exe: Example
+```
+
+The categories are fixed: Development, Browser, Chat and AI, Media, Other and System. Reload the page after a change. If the file has an error, the page shows it and uses the defaults.
+
+If the dashboard does not open, look at `dashboard.log` in the log folder.
 
 ### Commands
 
@@ -336,7 +379,7 @@ Settings are in `config.yaml`. All of them are required.
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The tracker writes `tracker.log` and the supervisor `supervisor.log`. Each rotates at about 1 MB, and three old files of each are kept.
+Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The dashboard keeps your categories in `categories.yaml` and its language and theme in `dashboard.json` in the same folder. The tracker writes `tracker.log`, the supervisor `supervisor.log` and the dashboard `dashboard.log`. Each rotates at about 1 MB, and three old files of each are kept.
 
 The first start of v0.2, including `--summary`, updates an existing database to the new format. All records are kept, and a backup named `screen_time.db.v1-<UTC time>.bak` is created next to the database first. The backup is never deleted automatically. v0.1.1 cannot open an updated database. To go back, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`.
 
@@ -381,4 +424,10 @@ These follow from the design of the current version.
 - Switching to another Windows user is recorded as an event, but its effect on the intervals has not been verified.
 - A live shutdown event does not tell a shutdown from a restart. Only `--sessions` can, with the Event Log.
 - During a shutdown, restart or logoff, Windows may close the terminal before it notifies the tracker. The event is then stored as `close_request` instead of `shutdown` or `logoff`. The last interval is saved either way, and `--sessions` shows the real reason if the Event Log contains it.
+- The dashboard does not refresh by itself. In a test, an automatic refresh took the keyboard focus away from charts that changed.
+- The dashboard server counts open browser connections. If the browser suspends a background tab for more than two minutes, the server may end. Open the dashboard again with the shortcut. This case has not been tested.
+- The dashboard does not import Event Log entries. Shutdowns and sign-ins since the last tracker start or `--sessions` report can be missing.
+- In dark mode, the page can be light for a moment while it loads.
+- The look of the dashboard depends on internal names of Streamlit and must be checked after an update. `requirements-lock.txt` keeps the tested version.
+- If you move the project folder, run `install_dashboard_shortcut.ps1` again.
 - Windows may not report every event during a crash or power loss. Uncertain end times are marked as such, not shown as exact.

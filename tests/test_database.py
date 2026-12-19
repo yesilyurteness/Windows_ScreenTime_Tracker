@@ -1,15 +1,22 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import inspect, select, text
-from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
 
 from app.database import repository
-from app.database.connection import DB_FILE_NAME, open_database
-from app.database.migrations import SCHEMA_VERSION
+from app.database.connection import (
+    DATABASE_ERRORS,
+    DB_FILE_NAME,
+    open_database,
+    open_readonly,
+)
+from app.database.migrations import SCHEMA_VERSION, SchemaError
 from app.database.models import system_events, usage_intervals
 from app.tracker.intervals import Interval
 from app.tracker.system_monitor import StoredEvent
+from app.utils.time_utils import utc_now
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 CHROME = "chrome.exe"
@@ -270,3 +277,45 @@ def test_last_interval_has_times_and_status_but_no_process(db):
         repository.add_closed_interval(connection, interval(0, 10))
         repository.open_interval(connection, interval(10, 20))
         assert repository.last_interval(connection) == (at(10), at(10), "open")
+
+
+def test_readonly_connection_reads_but_never_writes(tmp_path):
+    open_database(tmp_path).dispose()
+    engine = open_readonly(tmp_path)
+    with engine.connect() as connection:
+        assert repository.read_system_events(connection) == []
+        with pytest.raises(OperationalError):
+            connection.exec_driver_sql("DELETE FROM system_events")
+    engine.dispose()
+
+
+def test_readonly_creates_nothing(tmp_path):
+    with pytest.raises(DATABASE_ERRORS):
+        open_readonly(tmp_path / "missing")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("version", [1, 99])
+def test_readonly_refuses_and_keeps_another_schema_version(tmp_path, version):
+    engine = open_database(tmp_path)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"PRAGMA user_version = {version}")
+    engine.dispose()
+    with pytest.raises(SchemaError):
+        open_readonly(tmp_path)
+    with sqlite3.connect(tmp_path / DB_FILE_NAME) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (version,)
+    connection.close()
+
+
+def test_readonly_works_while_the_tracker_writes(tmp_path):
+    writer = open_database(tmp_path)
+    reader = open_readonly(tmp_path)
+    with writer.begin() as writing:
+        repository.add_system_event(writing, "lock", utc_now(), "wts")
+        with reader.connect() as connection:
+            assert repository.read_system_events(connection) == []
+    with reader.connect() as connection:
+        assert len(repository.read_system_events(connection)) == 1
+    reader.dispose()
+    writer.dispose()

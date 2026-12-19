@@ -5,8 +5,9 @@ from pathlib import Path
 
 from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
 
-from app.database.migrations import SchemaError, migrate
+from app.database.migrations import SCHEMA_VERSION, SchemaError, migrate
 
 DB_FILE_NAME = "screen_time.db"
 BUSY_TIMEOUT_MS = 5000
@@ -23,6 +24,29 @@ def open_database(data_dir: Path) -> Engine:
     engine = create_engine(url, hide_parameters=True)
     event.listen(engine, "connect", _set_pragmas)
     migrate(engine)
+    return engine
+
+
+def open_readonly(data_dir: Path) -> Engine:
+    """Open an existing database for the dashboard. SQLite refuses every write.
+
+    An older database is not migrated here. The next start of the tracker does that.
+    """
+    uri = (data_dir / DB_FILE_NAME).absolute().as_uri() + "?mode=ro"
+
+    def connect() -> sqlite3.Connection:
+        connection = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        return connection
+
+    engine = create_engine("sqlite://", creator=connect, poolclass=NullPool, hide_parameters=True)
+    with engine.connect() as connection:
+        version = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
+    if version != SCHEMA_VERSION:
+        raise SchemaError(
+            f"Database schema version {version} does not match this version of the application "
+            f"({SCHEMA_VERSION}). Start the tracker once to update an older database"
+        )
     return engine
 
 

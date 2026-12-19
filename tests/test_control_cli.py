@@ -227,3 +227,56 @@ def test_stop_ends_a_real_tracker_without_a_console(tmp_path, instance_names):
         found = repository.read_intervals(connection, now - day, now + day)
     database.dispose()
     assert found and {interval.status for interval in found} == {"closed"}
+
+
+@pytest.fixture
+def messages(monkeypatch):
+    """Windows that would be shown if there is no console."""
+    shown = []
+    monkeypatch.setattr(
+        run.ctypes.windll.user32, "MessageBoxW", lambda *args: shown.append(args[1]), raising=False
+    )
+    return shown
+
+
+@pytest.mark.parametrize("result", [run.server.Result.OPENED, run.server.Result.CLOSED])
+def test_dashboard(config, monkeypatch, messages, result):
+    monkeypatch.chdir(config.data_dir.parent)
+    opened = []
+    monkeypatch.setattr(run.server, "open_dashboard", lambda config: opened.append(config) or result)
+    assert run.main(["--dashboard"]) == 0
+    assert opened == [config]
+    assert Path.cwd() == PROJECT
+    assert messages == []
+
+
+def test_dashboard_failure_is_shown_without_a_console(config, monkeypatch, messages):
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.chdir(PROJECT)
+    monkeypatch.setattr(run.server, "open_dashboard", lambda config: run.server.Result.FAILED)
+    assert run.main(["--dashboard"]) == 1
+    assert str(run.server.PORT) in messages[0]
+    assert "Port" in log_text(config.log_dir.parent / "default-logs")
+
+
+def test_dashboard_failure_with_a_console_shows_no_window(config, monkeypatch, messages):
+    monkeypatch.chdir(PROJECT)
+
+    def fail(config):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(run.server, "open_dashboard", fail)
+    assert run.main(["--dashboard"]) == 1
+    assert messages == []
+
+
+def test_dashboard_needs_a_valid_configuration(config, monkeypatch, messages):
+    monkeypatch.setattr(sys, "stderr", None)
+
+    def fail(path):
+        raise ConfigError("wrong value")
+
+    monkeypatch.setattr(run, "load_config", fail)
+    monkeypatch.setattr(run.server, "open_dashboard", lambda config: pytest.fail("started"))
+    assert run.main(["--dashboard"]) == 1
+    assert "wrong value" in messages[0]

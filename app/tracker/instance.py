@@ -14,6 +14,7 @@ import winerror
 
 # "Local\" limits a name to the current Windows session.
 MUTEX_NAME = r"Local\ScreenTimeTracker.Instance"
+DASHBOARD_MUTEX_NAME = r"Local\ScreenTimeTracker.Dashboard"
 STOP_EVENT_NAME = r"Local\ScreenTimeTracker.Stop"
 
 STOP_TIMEOUT_SECONDS = 30
@@ -27,20 +28,20 @@ class StopResult(enum.Enum):
 
 
 class Instance:
-    """The right to be the running tracker, held until the process ends or close()."""
+    """The right to be the running tracker or dashboard, until the process ends or close()."""
 
     def __init__(self, handle: object) -> None:
         self._handle = handle
 
     @classmethod
-    def acquire(cls) -> "Instance | None":
-        """None if another tracker is running.
+    def acquire(cls, name: str | None = None) -> "Instance | None":
+        """None if another one is running. Without a name, this is about the tracker.
 
         Ownership decides, not existence, because is_running() in another process opens the
         mutex for a moment and must not keep a starting tracker away.
         """
-        handle = win32event.CreateMutex(None, False, MUTEX_NAME)
-        # WAIT_ABANDONED means that the previous tracker was killed.
+        handle = win32event.CreateMutex(None, False, name or MUTEX_NAME)
+        # WAIT_ABANDONED means that the previous process was killed.
         if win32event.WaitForSingleObject(handle, 0) == win32event.WAIT_TIMEOUT:
             handle.Close()
             return None

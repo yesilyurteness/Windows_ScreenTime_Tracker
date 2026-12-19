@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from app.analytics.reports import format_sessions
-from app.analytics.sessions import build_history, report_day
+from app.analytics.sessions import build_history, off_periods, report_day
 from app.tracker.intervals import Interval
 from app.tracker.system_monitor import StoredEvent
 
@@ -299,3 +299,15 @@ def test_estimated_interval_of_a_tracker_that_was_ended(later):
 def test_running_tracker_is_not_a_stop():
     day = report(BOOT, [tracked("09:00", "09:30", status="open")], now=at("09:31"))
     assert day.stops == []
+
+
+def test_off_periods_need_a_known_stop():
+    events = [
+        *BOOT,
+        *POWER_OFF,
+        log("os_start", "07:00", day=6),
+        log("os_start", "09:00", day=6),  # The run before it has no stop.
+        log("unexpected_stop", "09:00:05", day=6),
+    ]
+    history = build_history(events, [], A_WEEK_LATER)
+    assert off_periods(history) == [(at("17:00:10"), at("07:00", 6))]

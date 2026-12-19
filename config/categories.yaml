@@ -1,0 +1,71 @@
+# Default categories and display names of the dashboard.
+# Put your own entries in categories.yaml in the data folder. They win over these.
+# Process names are compared without case. Unknown processes belong to Other.
+categories:
+  Development:
+    - Code.exe
+    - devenv.exe
+    - idea64.exe
+    - pycharm64.exe
+    - studio64.exe
+    - WindowsTerminal.exe
+    - powershell.exe
+    - pwsh.exe
+    - cmd.exe
+    - GitHubDesktop.exe
+    - Docker Desktop.exe
+    - msrdc.exe
+  Browser:
+    - chrome.exe
+    - msedge.exe
+    - firefox.exe
+    - opera.exe
+    - brave.exe
+    - vivaldi.exe
+  Chat and AI:
+    - claude.exe
+    - ChatGPT.exe
+    - Discord.exe
+    - WhatsApp.exe
+    - WhatsApp.Root.exe
+    - Telegram.exe
+    - Slack.exe
+    - ms-teams.exe
+    - Zoom.exe
+  Media:
+    - Spotify.exe
+    - vlc.exe
+    - Microsoft.Media.Player.exe
+    - Photos.exe
+    - steam.exe
+names:
+  Code.exe: Visual Studio Code
+  devenv.exe: Visual Studio
+  idea64.exe: IntelliJ IDEA
+  pycharm64.exe: PyCharm
+  studio64.exe: Android Studio
+  WindowsTerminal.exe: Windows Terminal
+  powershell.exe: Windows PowerShell
+  pwsh.exe: PowerShell
+  cmd.exe: Command Prompt
+  GitHubDesktop.exe: GitHub Desktop
+  msrdc.exe: Remote Desktop
+  chrome.exe: Google Chrome
+  msedge.exe: Microsoft Edge
+  firefox.exe: Firefox
+  opera.exe: Opera
+  brave.exe: Brave
+  vivaldi.exe: Vivaldi
+  claude.exe: Claude
+  WhatsApp.Root.exe: WhatsApp
+  ms-teams.exe: Microsoft Teams
+  vlc.exe: VLC
+  Microsoft.Media.Player.exe: Media Player
+  steam.exe: Steam
+  explorer.exe: File Explorer
+  EXCEL.EXE: Excel
+  WINWORD.EXE: Word
+  POWERPNT.EXE: PowerPoint
+  OUTLOOK.EXE: Outlook
+  SnippingTool.exe: Snipping Tool
+  WinStore.App.exe: Microsoft Store
