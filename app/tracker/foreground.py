@@ -1,7 +1,8 @@
 """Foreground process detection.
 
 Only the process name and the window handle are read here, never the window title or the
-executable path. browser.py reads the title of browser windows, and keeps it in memory.
+executable path. browser.py reads the title of browser windows, and icons.py the executable
+path of a process to take its icon. Both keep them in memory only.
 """
 
 import logging

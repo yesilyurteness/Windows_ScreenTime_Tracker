@@ -62,6 +62,7 @@ flowchart LR
 | Active/idle/locked state | URLs or window titles |
 | Session and system events | File contents |
 | Name of a known website in a browser (from `sites.yaml`) | Audio content or media titles |
+| Icon of each application, as a picture file | Paths of executables |
 | | Any site in an Incognito or InPrivate window |
 
 - Browser window titles are read once per second to find a known site. They stay in memory for that comparison and are never written to the database, the log or the screen. If no site matches, nothing about the page is stored. A page you visit is therefore only known by a site name you or the defaults listed.
@@ -70,6 +71,7 @@ flowchart LR
 - From the Windows Event Log, only these values are stored: event type, time, record number, provider with its event ID, and a fixed short text such as `restart` or `power off`. User names, account IDs (SIDs), the computer name and process paths in the log are not stored. Your own SID is compared in memory to leave out the sign-ins of other accounts.
 - Only the System log is read, never the Security log.
 - Whether the foreground application plays sound is checked every second, but only the resulting active/idle state is stored.
+- The first time the tracker sees an application, it reads the path of its executable to take its icon, and saves only the picture. The path is not stored or logged.
 - All data stays on your computer. The application sends nothing over the internet.
 - The dashboard is limited to the local machine (`127.0.0.1`). It opens the database read-only, loads its font from the project folder, and Streamlit usage statistics are turned off.
 - Logs contain no process names, window titles or typed text. The path of your Windows profile, which contains your user name, is written as `%USERPROFILE%`, also in error details.
@@ -152,6 +154,11 @@ With v1.0:
 - "Other (N)" opens to list the apps and sites under one minute
 - Event Log import every 15 minutes while the tracker runs
 - New categories Meeting, Social media and Music; "Chat and AI" is now "AI"; Media was removed
+
+### v1.1.1 — Icons (✅ done)
+
+- Application and site icons in the list of most used applications
+- The Gemini desktop app counts as AI
 
 ### v1.x — Advanced features (🔲 planned)
 
@@ -257,6 +264,7 @@ Good to know:
 - The daily average covers days with a record, but not today, because the day is not over. The change against the previous period is only shown if at least half of its days have a record.
 - "Tracked" is the part of your signed-in time that the tracker covered, as in `--sessions`. Time before the first record ever does not count. `≤` means that the signed-in time is only known as a minimum.
 - In the list of most used applications, each known site is a row of its own with its category, sorted with the applications by time. The browser's name is below the site's name. The browser's own row, for example "Google Chrome · chrome.exe · other sites", keeps only the time on pages without a known site, in the category Browser.
+- Each row of that list has a 20 px icon left of its name: a site its own icon, every other row the icon of its application, also "Google Chrome · other sites". A row without an icon shows the first letter of its name on a grey square. See [Icons](#icons).
 - "Other (N)", the last row, combines the applications and sites with less than one minute. It is the only row that opens: open it to see them with their category and time. In the charts they keep their own category. The category "Other" is for applications without a category.
 - The menu shows "Signed in" (or "Locked" while the screen is locked) and below it when the session started and for how long, for example "Started 13:10 · 2h 58m", taken from the same history as the System history page. The lines are left out while the start is unknown. When the computer was started is on the System history page.
 - The state strips are simplified for drawing: blocks with the same state are joined, a gap of less than 2 minutes between two records is drawn as part of the block before, and blocks too narrow to see are added to their longer neighbour. Point at such a block to see the states it contains. The legend names only the states that are drawn as at least one block, with their exact totals. States that were only folded into other blocks are named in one line below it, for example "Short periods merged into blocks: Idle 6m, Locked <1m". "Show as table" keeps the exact values.
@@ -274,7 +282,7 @@ names:
   example.exe: Example
 ```
 
-The categories are fixed: Development, Browser, AI, Meeting, Social media, Music, Other and System. The old name "Chat and AI" is still accepted and means AI. By default, AI holds Claude and ChatGPT, Meeting holds Slack, Microsoft Teams (new and classic) and Zoom, Social media holds WhatsApp, Telegram and Discord, and Music holds Spotify. Everything else is Other. The category Media of earlier versions was removed: its applications, such as VLC, Photos and Steam, are now Other, and a file that still uses it gets the warning for an unknown category. Categories are applied when the page is shown, so a change also applies to days recorded earlier. Reload the page after a change. If the file has an error, the page shows it and uses the defaults.
+The categories are fixed: Development, Browser, AI, Meeting, Social media, Music, Other and System. The old name "Chat and AI" is still accepted and means AI. By default, AI holds Claude, ChatGPT and Gemini, Meeting holds Slack, Microsoft Teams (new and classic) and Zoom, Social media holds WhatsApp, Telegram and Discord, and Music holds Spotify. Everything else is Other. The category Media of earlier versions was removed: its applications, such as VLC, Photos and Steam, are now Other, and a file that still uses it gets the warning for an unknown category. Categories are applied when the page is shown, so a change also applies to days recorded earlier. Reload the page after a change. If the file has an error, the page shows it and uses the defaults.
 
 ### Sites in browsers
 
@@ -431,7 +439,7 @@ Settings are in `config.yaml`. All of them are required, except the two marked o
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The dashboard keeps your categories in `categories.yaml` and its language and theme in `dashboard.json` in the same folder. Your own sites go into `sites.yaml` there. The tracker writes `tracker.log`, the supervisor `supervisor.log` and the dashboard `dashboard.log`. Each rotates at about 1 MB, and three old files of each are kept.
+Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The dashboard keeps your categories in `categories.yaml` and its language and theme in `dashboard.json` in the same folder. Your own sites go into `sites.yaml` there. The tracker saves application icons as `<process name>.png` in the `icons` folder there; delete the folder to have them taken again. Your own site icons go into `site-icons` there (see [Icons](#icons)). The tracker writes `tracker.log`, the supervisor `supervisor.log` and the dashboard `dashboard.log`. Each rotates at about 1 MB, and three old files of each are kept.
 
 The first start of v1.1, including `--summary`, adds the column `site` to the intervals. Older rows keep it empty. A backup named `screen_time.v2-backup.db` is created next to the database first; if that file already exists, the new backup gets the UTC time in its name. To go back to v1.0, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`. Intervals recorded since the update are then lost.
 
@@ -448,6 +456,20 @@ To delete everything stored in the default location, including logs:
 ```powershell
 Remove-Item -Recurse "$env:LOCALAPPDATA\ScreenTimeTracker"
 ```
+
+## Icons
+
+- **Applications:** The first time the tracker sees a process name in a run, a background thread finds a running process with that name and takes its icon. A Microsoft Store (MSIX) application gets the logo from the `AppxManifest.xml` of its installed package, in the variant closest to 40 px without a background plate. Any other application gets the icon inside its executable. The icon is saved as a 40 × 40 px PNG with a transparent background in `icons` in the data folder, and shown at 20 px. An icon that exists is not taken again. A logo of one light or dark tone, such as the white logo of ChatGPT, gets a rounded plate of the other tone, so that it can be seen in both themes. Nothing is downloaded.
+- **Sites:** The icons of YouTube, X, Instagram, Facebook, Reddit, TikTok, Gemini, Claude, Spotify and Netflix come from [Simple Icons](https://simpleicons.org) 16.41.0 and are part of the project (`app/dashboard/static/site-icons`). They are drawn in the brand colour that Simple Icons gives; in dark mode, a colour that is too dark to see (the black of X and TikTok) takes the text colour. LinkedIn and ChatGPT are not in Simple Icons and show a letter, as do your own sites.
+- **Your own site icons:** Put a `.svg` or `.png` file into `site-icons` in the [data folder](#configuration--data-location), named after the site in lower case with spaces as hyphens. It wins over the icon of the project, and is shown after a reload (F5). For example, for LinkedIn:
+
+  ```text
+  %LOCALAPPDATA%\ScreenTimeTracker\site-icons\linkedin.png
+  ```
+
+  The file names of the default sites are `youtube`, `x`, `linkedin`, `instagram`, `facebook`, `reddit`, `tiktok`, `chatgpt`, `gemini`, `claude`, `netflix` and `spotify`; a site of your own called "My Wiki" is `my-wiki`. If both exist, the `.svg` is used. Only files directly in that folder are read: no sub folders, links or shortcuts, and at most 256 KB. A file that is too large or not a real PNG or SVG is ignored, and the row shows the usual icon or letter. Your SVG is shown as a picture in its own colours, so a script inside it cannot run; in dark mode, a black icon stays black.
+- Simple Icons is released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The logos are trademarks of their owners, and their use here does not mean that any owner endorses this project. Their brand guidelines apply.
+- Icons are embedded in the page as data URIs, because Streamlit serves files only from the app folder. The page makes no request to another server.
 
 ## Known limitations
 
@@ -488,4 +510,5 @@ These follow from the design of the current version.
 - Sites are recognized by the page title only. A page whose title happens to end like a known site is counted as that site, and a site page whose title does not (for example a ChatGPT chat whose tab shows only the chat name) counts as "other sites". The patterns of YouTube, X, LinkedIn, ChatGPT, Gemini and Claude were measured in Chrome on Windows 11, and Spotify's only while nothing played; the others follow the usual titles and are not verified. While the Spotify Web Player plays, its tab shows the song and the artist, so that time counts as "other sites". Edge was not tested.
 - Incognito windows were recognized in Chrome with a Turkish interface ("Gizli mod" button). The English names "Incognito" and Edge's "InPrivate" are expected but not verified, and other interface languages are not recognized: there, sites in private windows can be stored. The check uses UI Automation, which takes about 30 to 60 ms per window and is repeated at most once a minute; it can make the browser turn on its accessibility support.
 - A tab that is shown for less than a second may be missed, like an application. In a test, 17 of 19 tab changes were seen; the 2 missed ones were loading titles shown for under half a second.
+- An icon is only taken while the application runs, so an application seen before v1.1.1 shows its letter until the tracker sees it again. Icons are not updated when an application changes its own; delete the file in `icons` to have it taken again. A process whose executable Windows does not reveal, such as some system processes, keeps its letter. Icons of Store applications whose logo is in a format other than PNG were not tested.
 - Sites in a browser that is not in `tracker.browsers` are not recognized. Changing `sites.yaml` needs a tracker restart, and earlier intervals keep the site they were recorded with.

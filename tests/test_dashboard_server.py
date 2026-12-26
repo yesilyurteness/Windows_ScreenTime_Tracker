@@ -411,6 +411,10 @@ MEASURE_COLUMNS = """(() => {
       return [Math.round(box.left * 10) / 10, Math.round(box.right * 10) / 10];
     })),
     names: rows.map((row) => row.children[0].textContent.trim()),
+    images: [...grid.querySelectorAll('img')].filter((image) => image.offsetParent)
+      .map((image) => [image.src.slice(0, 22), image.complete, image.naturalWidth,
+        Math.round(image.getBoundingClientRect().width)]),
+    letters: grid.querySelectorAll('.stt-letter').length,
   };
 })()"""
 
@@ -431,6 +435,14 @@ def seed_short_apps(folder):
             repository.add_closed_interval(connection, Interval(process, "active", start, end))
             start = end
     engine.dispose()
+    # Icons as the tracker saves them, for two of the four apps: the others show a letter.
+    from PIL import Image
+
+    (folder / "data" / "icons").mkdir()
+    for process in ("Code.exe", "a.exe"):
+        icon = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+        icon.paste((37, 125, 224, 255), (4, 4, 36, 36))
+        icon.save(folder / "data" / "icons" / f"{process}.png")
 
 
 @pytest.mark.skipif(not CHROME.is_file(), reason="Google Chrome is not installed")
@@ -446,6 +458,7 @@ def test_rows_inside_other_line_up_with_the_columns(tmp_path, instance_names):
     try:
         with connect(target, max_size=None) as socket:
             browser = Browser(socket)
+            browser.send("Network.enable")
             for width in (1400, 600):
                 browser.send(
                     "Emulation.setDeviceMetricsOverride",
@@ -468,8 +481,19 @@ def test_rows_inside_other_line_up_with_the_columns(tmp_path, instance_names):
         chrome.kill()
         server_process.kill()
         server_process.communicate()
+    requests = [
+        event["params"]["request"]["url"]
+        for event in browser.events
+        if event.get("method") == "Network.requestWillBeSent"
+    ]
+    assert requests and all(url.startswith((f"{origin}/", "data:", "blob:")) for url in requests)
     for (width, state), table in measured.items():
         assert table, (width, state)
+        # Code.exe and, when open, a.exe show their icon, loaded from the page itself.
+        icons = table["images"]
+        assert len(icons) == (2 if state == "open" else 1), (width, state)
+        assert all(icon == ["data:image/png;base64,", True, 40, 20] for icon in icons)
+        assert table["letters"] >= 1  # "Other (3)" has none; b.exe and c.exe have letters.
         assert table["roles"] == "table"  # Streamlit keeps the roles.
         assert table["open"] == (state == "open")
         names = table["names"]

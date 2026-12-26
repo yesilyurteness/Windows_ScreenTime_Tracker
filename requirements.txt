@@ -7,3 +7,4 @@ streamlit>=1.68
 plotly>=6.0
 pandas>=2.3.3
 PyYAML>=6.0.3
+pillow>=13.0

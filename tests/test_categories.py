@@ -133,9 +133,13 @@ def test_faulty_value_raises():
         parse_categories("text")
 
 
-def test_ai_holds_only_claude_and_chatgpt_apps():
+def test_ai_holds_only_claude_chatgpt_and_gemini_apps():
     mapping, _ = load_categories(DEFAULTS, None)
-    assert {p for p, c in mapping.categories.items() if c == "AI"} == {"claude.exe", "chatgpt.exe"}
+    ai = {p for p, c in mapping.categories.items() if c == "AI"}
+    assert ai == {"claude.exe", "chatgpt.exe", "gemini.exe"}
+    # Only the app itself: its installer is not AI.
+    assert mapping.category_of("Gemini.exe") == "AI"
+    assert mapping.category_of("GeminiSetup.exe") == "Other"
 
 
 @pytest.mark.parametrize(

@@ -185,6 +185,15 @@ disabled on today), then on the right: Day|Week.
    Below them, one row "System" combines the system processes, and a last row
    "Other (N)" without a category combines apps and sites under 1 min. It is
    not the category Other.
+   - v1.1.1: a 20 px icon (`<img alt="">`, decoration only) left of the name
+     in every row, inside the row header, 10 px gap. Site rows: the Simple
+     Icons SVG in its brand colour; in dark mode a brand colour below 3:1
+     against the card takes the ink colour. Other rows: the PNG the tracker
+     saved for the process (40 px, 2x). No icon: the first letter, 12px/600, ink
+     on `track`, 5px radius, `aria-hidden`. The triangle of "Other (N)" takes
+     the same 20 px, so all names line up. Icons are data URIs. A site's own
+     file in `<data_dir>/site-icons` (`.svg`, then `.png`, ≤ 256 KB, regular file
+     directly in the folder) wins over the Simple Icons file, in its own colours.
    - "Other (N)" is the only row that opens. It lists those apps and sites
      with name, detail, category and duration.
    - The table is one CSS grid with three columns (`minmax(0, 1fr) auto

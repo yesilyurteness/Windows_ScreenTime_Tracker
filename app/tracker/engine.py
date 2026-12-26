@@ -11,6 +11,7 @@ from app.tracker.audio import is_process_audible
 from app.tracker.browser import BrowserSites
 from app.tracker.event_log import import_events
 from app.tracker.event_scheduler import EventImportScheduler
+from app.tracker.icons import IconCollector
 from app.tracker.foreground import get_foreground_window
 from app.tracker.idle_detector import effective_idle_seconds, get_idle_seconds
 from app.tracker.intervals import Interval, IntervalTracker
@@ -63,10 +64,12 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
     recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
     browser = BrowserSites(load_site_map(config.data_dir), config.browsers)
     scheduler = EventImportScheduler(config.data_dir, config.event_import_interval_minutes * 60)
+    icons = IconCollector(config.data_dir)
     logger.info("Tracker started, stop it with Ctrl+C or run.py --stop")
     monitor = SystemMonitor()
     monitor.start()
     scheduler.start()
+    icons.start()
     last_audible: float | None = None
     stop: SystemEvent | None = None
     events: list[SystemEvent] = []
@@ -92,6 +95,7 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
             process_name, idle_seconds, site = None, 0.0, None
             if not tracker.is_locked:
                 hwnd, process_name = get_foreground_window()
+                icons.seen(process_name)  # Saved in the background, once per name.
                 site = browser.site_of(hwnd, process_name)
                 # Checked every time. Skipping checks would miss the moment the sound ends.
                 if is_process_audible(process_name):
@@ -125,6 +129,7 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
         exit_code = 1
     finally:
         scheduler.stop()
+        icons.stop()
         database.dispose()
         monitor.stop()
     return exit_code

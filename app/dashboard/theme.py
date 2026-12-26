@@ -339,6 +339,12 @@ _CSS = """
 .stt-more:not([open]) > .stt-sub { display: none; }
 .stt-apps .stt-row { align-items: center; border-bottom: 1px solid var(--border); }
 .stt-apps .stt-row > * { padding: 8px 12px; overflow-wrap: anywhere; }
+/* The icon stands left of the name and its detail. */
+.stt-apps [role="rowheader"] { display: flex; align-items: center; gap: 10px; }
+.stt-app-icon { flex: none; width: 20px; height: 20px; }
+.stt-letter { display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 5px; background: var(--track); color: var(--ink); font-size: 12px;
+  font-weight: 600; line-height: 1; }
 .stt-apps .stt-head > * { font-weight: 600; color: var(--muted); }
 .stt-apps [role="rowheader"] { font-weight: 500; }
 .stt-apps .stt-value { text-align: right; font-variant-numeric: tabular-nums; }
@@ -350,9 +356,11 @@ _CSS = """
 /* Rows that open: a native disclosure, so the keyboard and screen readers need no script. */
 .stt-more summary { min-height: 24px; cursor: pointer; list-style: none; }
 .stt-more summary::-webkit-details-marker { display: none; }
-.stt-more summary > :first-child { display: flex; align-items: center; gap: 6px;
+.stt-more summary > :first-child { display: flex; align-items: center; gap: 10px;
   font-weight: 500; }
+/* The triangle takes the place of an icon (20 px), so that the name lines up. */
 .stt-more summary > :first-child::before { content: ""; flex: none; width: 0; height: 0;
+  margin: 0 6.5px;
   border-style: solid; border-width: 5px 0 5px 7px;
   border-color: transparent transparent transparent currentColor; transition: transform 0.15s; }
 .stt-more[open] summary > :first-child::before { transform: rotate(90deg); }

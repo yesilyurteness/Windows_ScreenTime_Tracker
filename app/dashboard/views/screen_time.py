@@ -14,7 +14,7 @@ from app.analytics.activity import (
 )
 from app.analytics.trends import average_active, period_coverage, summarize_days
 from app.analytics.usage import summarize_day
-from app.dashboard import charts, components, data
+from app.dashboard import charts, components, data, icons
 from app.dashboard.data import Context
 from app.dashboard.layout import (
     chart_card,
@@ -201,14 +201,19 @@ def _usage_cards(
         return
 
     def row(item: UsageRow) -> components.Row:
-        """A site is named with its browser below it, as an application with its process."""
+        """A site is named with its browser below it, as an application with its process.
+
+        A site row has the icon of the site, every other row the icon of its application.
+        """
         browser = mapping.name_of(item.process)
         if item.site:
-            return (item.site, browser, item.category, item.seconds)
+            icon = icons.site_icon(item.site, context.settings.theme, context.config.data_dir)
+            return (item.site, browser, item.category, item.seconds, icon)
         detail = item.process
         if item.process in usage.site_processes:
             detail += f" · {locale.text('other_sites')}"
-        return (browser, detail, item.category, item.seconds)
+        icon = icons.app_icon(context.config.data_dir, item.process) if item.process else None
+        return (browser, detail, item.category, item.seconds, icon)
 
     table = components.app_table(
         [row(item) for item in usage.applications],

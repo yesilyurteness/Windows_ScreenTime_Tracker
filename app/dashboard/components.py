@@ -114,8 +114,8 @@ def last_record(estimated: bool, locale: Locale) -> str:
     return f'<span class="stt-name">{icon(sign)}{escape(locale.text(key))}</span>'
 
 
-# (name, small text below it, category, seconds)
-Row = tuple[str, str, str, float]
+# (name, small text below it, category, seconds), and optionally a data URI of its icon.
+Row = tuple[str, str, str, float] | tuple[str, str, str, float, str | None]
 
 
 def app_table(
@@ -133,13 +133,13 @@ def app_table(
     The table is one CSS grid with ARIA table roles: the rows inside the disclosure share
     the columns of the others (subgrid), which a <table> cannot do across a <details>.
     """
-    body = [_app_row(*row, locale) for row in rows]
+    body = [_app_row(row, locale) for row in rows]
     if system_seconds:
-        body.append(_app_row(locale.category(SYSTEM), "", SYSTEM, system_seconds, locale))
+        body.append(_app_row((locale.category(SYSTEM), "", SYSTEM, system_seconds), locale))
     if short_rows:
         name = locale.text("other_apps", count=len(short_rows))
         seconds = sum(row[3] for row in short_rows)
-        inside = "".join(_app_row(*row, locale, sub=True) for row in short_rows)
+        inside = "".join(_app_row(row, locale, sub=True) for row in short_rows)
         body.append(
             f'<details class="stt-more"><summary class="stt-row">'
             f"<span>{escape(name)}</span>{_category(None, locale)}"
@@ -158,20 +158,26 @@ def app_table(
     )
 
 
-def _app_row(
-    name: str,
-    detail: str,
-    category: str | None,
-    seconds: float,
-    locale: Locale,
-    sub: bool = False,
-) -> str:
+def _app_row(row: Row, locale: Locale, sub: bool = False) -> str:
+    name, detail, category, seconds, *rest = row
     kind = "stt-row stt-sub" if sub else "stt-row"
     return (
-        f'<div class="{kind}" role="row"><span role="rowheader">{escape(name)}'
-        f'{_small(detail)}</span><span role="cell">{_category(category, locale)}</span>'
+        f'<div class="{kind}" role="row"><span role="rowheader">'
+        f'{row_icon(name, rest[0] if rest else None)}<span>{escape(name)}{_small(detail)}'
+        f'</span></span><span role="cell">{_category(category, locale)}</span>'
         f'<span role="cell" class="stt-value">{escape(locale.duration(seconds))}</span></div>'
     )
+
+
+def row_icon(name: str, uri: str | None) -> str:
+    """20 px, for decoration only: the name is the text next to it.
+
+    Without an icon, the first letter of the name on a grey square takes its place.
+    """
+    if uri:
+        return f'<img class="stt-app-icon" src="{escape(uri)}" alt="" width="20" height="20">'
+    letter = escape(name.strip()[:1].upper() or "?")
+    return f'<span class="stt-app-icon stt-letter" aria-hidden="true">{letter}</span>'
 
 
 def _small(text: str) -> str:

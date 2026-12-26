@@ -1,5 +1,6 @@
 """Smoke tests: the whole dashboard runs in Streamlit's test runner, without a browser."""
 
+import base64
 import re
 import sqlite3
 from html import escape
@@ -675,3 +676,37 @@ def read_version(config):
 
 def test_current_database_has_no_banner(recorded):
     assert "Restart the tracker" not in html(open_app(date=str(PAST_DAY)))
+
+
+def test_rows_show_site_and_application_icons(recorded):
+    from PIL import Image
+
+    folder = recorded.data_dir / "icons"
+    folder.mkdir()
+    Image.new("RGBA", (40, 40), (200, 30, 30, 255)).save(folder / "chrome.exe.png")
+    add_site_day(recorded)
+    page = html(open_app(date=str(PAST_DAY)))
+    table = page[page.index('<div class="stt-apps" role="table">') :]
+    rows = table[: table.index("</details>")].split('role="row"')
+    youtube = next(row for row in rows if "YouTube<small" in row)
+    assert 'src="data:image/svg+xml;base64,' in youtube
+    chrome = next(row for row in rows if "chrome.exe · other sites" in row)
+    assert 'src="data:image/png;base64,' in chrome  # The browser's own icon.
+    code = next(row for row in rows if "Visual Studio Code<small" in row)
+    assert 'class="stt-app-icon stt-letter" aria-hidden="true">V<' in code
+    chatgpt = next(row for row in rows if "ChatGPT<small" in row)
+    assert "stt-letter" in chatgpt  # ChatGPT is not in Simple Icons.
+    assert not re.search(r'src="(?!data:)', table)
+
+
+def test_own_site_icon_is_shown(recorded):
+    folder = recorded.data_dir / "site-icons"
+    folder.mkdir()
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h1z"/></svg>'
+    (folder / "chatgpt.svg").write_bytes(svg)
+    add_site_day(recorded)
+    page = html(open_app(date=str(PAST_DAY)))
+    rows = page[page.index('<div class="stt-apps" role="table">') :].split('role="row"')
+    chatgpt = next(row for row in rows if "ChatGPT<small" in row)
+    encoded = base64.b64encode(svg).decode("ascii")
+    assert f'<img class="stt-app-icon" src="data:image/svg+xml;base64,{encoded}" alt=""' in chatgpt

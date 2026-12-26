@@ -115,6 +115,20 @@ def script(monkeypatch, caplog):
             def stop(self):
                 pass
 
+        class FakeIcons:
+            def __init__(self, data_dir):
+                ICONS_SEEN.clear()
+                ICONS_SEEN.append(("folder", data_dir))
+
+            def start(self):
+                ICONS_SEEN.append("start")
+
+            def stop(self):
+                ICONS_SEEN.append("stop")
+
+            def seen(self, process_name):
+                ICONS_SEEN.append(process_name)
+
         def browser_sites(sites, browsers):
             return BrowserSites(
                 sites, browsers, is_private=lambda hwnd: False, read_title=titles.get
@@ -123,6 +137,7 @@ def script(monkeypatch, caplog):
         monkeypatch.setattr(engine, "get_foreground_window", foreground_window)
         monkeypatch.setattr(engine, "BrowserSites", browser_sites)
         monkeypatch.setattr(engine, "EventImportScheduler", FakeScheduler)
+        monkeypatch.setattr(engine, "IconCollector", FakeIcons)
         monkeypatch.setattr(engine, "get_idle_seconds", lambda: idle(seconds))
         monkeypatch.setattr(engine, "is_process_audible", lambda name: audible(name, seconds))
         monkeypatch.setattr(engine, "utc_now", lambda: T0 + timedelta(seconds=seconds))
@@ -132,6 +147,10 @@ def script(monkeypatch, caplog):
         monkeypatch.setattr(engine, "import_events", lambda database: 0)
 
     return _script
+
+
+# What the fake icon collector was told, in order.
+ICONS_SEEN = []
 
 
 def interval_lines(caplog):
@@ -582,3 +601,17 @@ def test_scheduler_runs_with_the_tracker(script, config, monkeypatch):
     monkeypatch.setattr(engine, "EventImportScheduler", Scheduler)
     assert engine.run_tracker(config) == 0
     assert calls == [("new", config.data_dir, 15 * 60), "start", "stop"]
+
+
+def test_every_foreground_name_goes_to_the_icon_collector(script, config, stored):
+    """The collector itself keeps only the first of each name and works in the background."""
+    script(["chrome.exe", "Code.exe", "chrome.exe"])
+    engine.run_tracker(config)
+    assert ICONS_SEEN == [
+        ("folder", config.data_dir),
+        "start",
+        "chrome.exe",
+        "Code.exe",
+        "chrome.exe",
+        "stop",
+    ]
