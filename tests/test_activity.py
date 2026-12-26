@@ -6,7 +6,9 @@ import pytest
 from app.analytics.activity import (
     ASLEEP,
     NO_RECORD,
+    StateRun,
     app_switches,
+    strip_blocks,
     day_states,
     hourly_categories,
     period_usage,
@@ -216,8 +218,8 @@ def test_period_is_clipped_and_sorted():
     items = [used("23:00", "01:00", day=4, end_day=5), used("10:00", "13:00", "chrome.exe")]
     usage = period_usage(items, *local_day_bounds(DAY), MAPPING.category_of)
     assert usage.applications == [
-        ("chrome.exe", "Browser", 3 * 3600),
-        ("Code.exe", "Development", 3600),
+        ("chrome.exe", None, "Browser", 3 * 3600),
+        ("Code.exe", None, "Development", 3600),
     ]
     assert list(usage.categories) == ["Browser", "Development"]
 
@@ -262,7 +264,7 @@ def test_all_views_have_the_same_total():
     start, end = local_day_bounds(DAY)
     usage = period_usage(items, start, end, MAPPING.category_of)
     hours = hourly_categories(items, DAY, MAPPING.category_of)
-    listed = sum(row[2] for row in usage.applications)
+    listed = sum(row.seconds for row in usage.applications)
     total = summarize_day(items, start, end).active_seconds
     assert total == 40 * 60 + 20 + 20 + 155 * 60 + 30 + 30 * 60
     assert sum(sum(hour.values()) for hour in hours) == total
@@ -270,3 +272,181 @@ def test_all_views_have_the_same_total():
     assert listed + usage.system_seconds + usage.short_seconds == total
     for category, seconds in usage.categories.items():
         assert sum(hour.get(category, 0) for hour in hours) == seconds
+
+
+# Strip blocks: only the drawing is simplified
+
+
+def run(state, start, end):
+    return StateRun(state, at(start), at(end))
+
+
+def blocks(runs, min_seconds=0):
+    return [
+        (block.state, f"{block.start.astimezone():%H:%M}", f"{block.end.astimezone():%H:%M}")
+        for block in strip_blocks(runs, min_seconds)
+    ]
+
+
+def test_neighbours_with_the_same_state_become_one_block():
+    runs = [run("active", "09:00", "09:10"), run("active", "09:10", "09:30")]
+    assert blocks(runs) == [("active", "09:00", "09:30")]
+
+
+def test_short_time_without_record_joins_the_block_before():
+    runs = [
+        run("active", "09:00", "09:10"),
+        run(NO_RECORD, "09:10", "09:11"),
+        run("active", "09:11", "09:30"),
+        run(NO_RECORD, "09:30", "09:32"),  # Two minutes are not short.
+        run("idle", "09:32", "09:40"),
+    ]
+    assert blocks(runs) == [
+        ("active", "09:00", "09:30"),
+        (NO_RECORD, "09:30", "09:32"),
+        ("idle", "09:32", "09:40"),
+    ]
+
+
+def test_time_without_record_at_the_edges_is_kept():
+    runs = [run(NO_RECORD, "00:00", "00:01"), run("active", "00:01", "09:00")]
+    assert blocks(runs) == [(NO_RECORD, "00:00", "00:01"), ("active", "00:01", "09:00")]
+
+
+def test_narrow_block_joins_the_longer_neighbour_and_keeps_its_parts():
+    runs = [
+        run("active", "14:02", "14:20"),
+        run("idle", "14:20", "14:22"),
+        run("active", "14:22", "14:31"),
+        run("locked", "14:31", "14:32"),
+        run("asleep", "14:32", "14:40"),
+    ]
+    found = strip_blocks(runs, min_seconds=180)
+    # The locked minute lies between 29 active and 8 asleep minutes, so it joins the first.
+    assert blocks(runs, min_seconds=180) == [
+        ("active", "14:02", "14:32"),
+        ("asleep", "14:32", "14:40"),
+    ]
+    assert found[0].parts == (("active", 27 * 60), ("idle", 2 * 60), ("locked", 60))
+    assert found[1].parts == (("asleep", 8 * 60),)
+
+
+def test_simplified_blocks_keep_every_second():
+    runs = [run("active" if i % 2 else "idle", f"09:{i:02}", f"09:{i + 1:02}") for i in range(30)]
+    found = strip_blocks(runs, min_seconds=600)
+    assert found[0].start == runs[0].start and found[-1].end == runs[-1].end
+    assert sum(sum(seconds for _, seconds in block.parts) for block in found) == 30 * 60
+    assert all(block.seconds >= 600 for block in found)
+    assert all(a.state != b.state for a, b in zip(found, found[1:]))
+
+
+def test_a_single_short_block_stays():
+    assert blocks([run("active", "09:00", "09:01")], min_seconds=600) == [
+        ("active", "09:00", "09:01")
+    ]
+
+
+def test_no_runs_give_no_blocks():
+    assert strip_blocks([], 60) == []
+
+
+# Sites
+
+
+SITE_MAPPING = CategoryMap(
+    MAPPING.categories, site_categories={"YouTube": "Social media", "ChatGPT": "AI"}
+)
+
+
+def on(start, end, site=None, process="chrome.exe"):
+    return Interval(process, "active", at(start), at(end), site=site)
+
+
+def test_known_site_decides_the_category():
+    assert SITE_MAPPING.category_of("chrome.exe", "YouTube") == "Social media"
+    assert SITE_MAPPING.category_of("chrome.exe", None) == "Browser"
+    assert SITE_MAPPING.category_of("chrome.exe", "Removed site") == "Browser"
+    assert SITE_MAPPING.category_of("Code.exe") == "Development"
+
+
+def test_sites_are_rows_and_the_browser_keeps_the_rest():
+    items = [
+        on("09:00", "09:30", "YouTube"),
+        on("09:30", "09:40"),
+        on("09:40", "10:00", "ChatGPT"),
+        on("10:00", "10:05", "YouTube"),
+        used("11:00", "11:25"),
+    ]
+    usage = period_usage(items, *local_day_bounds(DAY), SITE_MAPPING.category_of)
+    assert usage.categories == {
+        "Social media": 2100,
+        "Development": 1500,
+        "AI": 1200,
+        "Browser": 600,
+    }
+    assert usage.applications == [
+        ("chrome.exe", "YouTube", "Social media", 2100),
+        ("Code.exe", None, "Development", 1500),
+        ("chrome.exe", "ChatGPT", "AI", 1200),
+        ("chrome.exe", None, "Browser", 600),
+    ]
+    assert usage.site_processes == {"chrome.exe"}
+
+
+def test_processes_without_sites_are_not_site_processes():
+    usage = period_usage([used("09:00", "10:00")], *local_day_bounds(DAY), SITE_MAPPING.category_of)
+    assert usage.site_processes == frozenset()
+
+
+def test_short_sites_and_apps_are_combined():
+    items = [
+        on("09:00", "09:30"),
+        on("09:30", "09:30:40", "YouTube"),
+        used("10:00", "10:00:20", "x.exe"),
+        on("10:01", "10:01:10", "ChatGPT"),
+    ]
+    usage = period_usage(items, *local_day_bounds(DAY), SITE_MAPPING.category_of)
+    assert usage.applications == [("chrome.exe", None, "Browser", 1800)]
+    assert usage.short_applications == [
+        ("chrome.exe", "YouTube", "Social media", 40),
+        ("x.exe", None, "Other", 20),
+        ("chrome.exe", "ChatGPT", "AI", 10),
+    ]
+    assert (usage.short_count, usage.short_seconds) == (3, 70)
+    assert usage.site_processes == {"chrome.exe"}
+
+
+def test_hours_use_the_category_of_the_site():
+    hours = hourly_categories([on("09:00", "09:30", "YouTube")], DAY, SITE_MAPPING.category_of)
+    assert hours[9] == {"Social media": 1800}
+
+
+def test_short_applications_are_listed_with_category():
+    items = [used("09:00", "10:00"), on("10:00", "10:00:20"), used("10:01", "10:01:30", "x.exe")]
+    usage = period_usage(items, *local_day_bounds(DAY), MAPPING.category_of)
+    assert usage.short_applications == [
+        ("x.exe", None, "Other", 30),
+        ("chrome.exe", None, "Browser", 20),
+    ]
+    assert (usage.short_count, usage.short_seconds) == (2, 50)
+
+
+def test_a_change_of_site_is_not_an_app_switch():
+    items = [
+        on("09:00", "09:10", "YouTube"),
+        on("09:10", "09:20", "ChatGPT"),
+        on("09:20", "09:30"),
+        used("09:30", "09:40"),
+    ]
+    assert app_switches(items, *local_day_bounds(DAY)) == 1
+
+
+def test_day_summary_lists_sites_as_rows():
+    items = [on("09:00", "09:30", "YouTube"), on("09:30", "09:40"), used("10:00", "11:00")]
+    summary = summarize_day(items, *local_day_bounds(DAY))
+    assert summary.applications == [
+        ("Code.exe", None, 3600),
+        ("chrome.exe", "YouTube", 1800),
+        ("chrome.exe", None, 600),
+    ]
+    assert summary.site_processes == {"chrome.exe"}

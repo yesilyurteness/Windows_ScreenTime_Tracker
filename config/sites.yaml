@@ -1,0 +1,53 @@
+# Default websites, recognized by the title of a browser window.
+# Put your own sites in sites.yaml in the data folder. A site there replaces the one with the
+# same name here. Restart the tracker after a change, because it reads the file at start.
+#
+# The window title is never stored. Only the name of a matching site is, and none in an
+# Incognito or InPrivate window. Every other page stays "Browser" without a site.
+#
+# A title pattern that begins with a separator (- | / • · – — :), such as "- YouTube",
+# matches a page title that ends with it, and the page title "YouTube" alone. One that ends
+# with a separator, such as "Spotify -", matches a page title that begins with it, and
+# "Spotify" alone. Any other pattern matches only the whole page title. Case does not matter. The browser's name at the
+# end and a count of unread items at the start, such as "(3) ", are removed first.
+#
+# Measured on Windows 11 with Chrome: YouTube, X, LinkedIn, ChatGPT, Gemini, Claude and the
+# Spotify Web Player while nothing plays. While it plays, its tab shows only the song.
+# The others follow the titles these sites usually show and are not verified.
+sites:
+  YouTube:
+    category: Social media
+    titles: ["- YouTube"]
+  X:
+    category: Social media
+    titles: ["/ X"]
+  LinkedIn:
+    category: Social media
+    titles: ["| LinkedIn"]
+  Instagram:
+    category: Social media
+    titles: ["• Instagram photos and videos", "• Instagram"]
+  Facebook:
+    category: Social media
+    titles: ["| Facebook"]
+  Reddit:
+    category: Social media
+    titles: ["- Reddit", ": Reddit", "Reddit - Dive into anything", "Reddit - The heart of the internet"]
+  TikTok:
+    category: Social media
+    titles: ["| TikTok", "TikTok - Make Your Day"]
+  ChatGPT:
+    category: AI
+    titles: ["- ChatGPT"]
+  Gemini:
+    category: AI
+    titles: ["- Google Gemini", "- Gemini"]
+  Claude:
+    category: AI
+    titles: ["| Claude by Anthropic", "- Claude"]
+  Netflix:
+    category: Other
+    titles: ["- Netflix", "| Netflix"]
+  Spotify:
+    category: Music
+    titles: ["Spotify -", "- Spotify"]

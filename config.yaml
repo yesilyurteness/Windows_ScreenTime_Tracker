@@ -2,6 +2,13 @@ tracker:
   poll_interval_seconds: 1
   idle_threshold_seconds: 60
   checkpoint_interval_seconds: 60
+  # Windows events (start, shutdown, sleep, sign-in) are also imported while it runs.
+  event_import_interval_minutes: 15
+  # Browsers whose window title is checked for a known site (config/sites.yaml).
+  # The title itself is never stored.
+  browsers:
+    - chrome.exe
+    - msedge.exe
 
 dashboard:
   # Only loopback addresses are accepted (127.0.0.1 or localhost).

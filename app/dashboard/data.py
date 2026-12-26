@@ -13,9 +13,11 @@ import streamlit as st
 
 from app.analytics.categories import CategoryMap, CategoryProblem, load_categories
 from app.analytics.sessions import History, build_history
+from app.analytics.sites import DEFAULT_SITES_PATH, SITES_FILE_NAME, load_sites
 from app.dashboard.localization import Locale
 from app.dashboard.settings import Settings, load_settings, save_settings
-from app.database.connection import DB_FILE_NAME, open_readonly
+from app.database.connection import DB_FILE_NAME, open_readonly, readonly_schema_version
+from app.database.migrations import SCHEMA_VERSION
 from app.database.repository import (
     first_record_time,
     last_interval,
@@ -38,7 +40,7 @@ _UNSAVED = "unsaved_settings"
 _CATEGORIES_TEMPLATE = """\
 # Your categories and display names for the dashboard.
 # They win over the default ones in config/categories.yaml of the project.
-# Categories: Development, Browser, Chat and AI, Media, Other, System
+# Categories: Development, Browser, AI, Meeting, Social media, Music, Other, System
 # Process names are compared without case. Reload the page after a change.
 #
 # categories:
@@ -56,8 +58,9 @@ class Context:
     config: Config
     settings: Settings
     locale: Locale
-    categories: CategoryMap
+    categories: CategoryMap  # With the categories of the known sites.
     category_problems: tuple[CategoryProblem, ...]
+    site_problems: tuple[CategoryProblem, ...] = ()
 
     @property
     def settings_unsaved(self) -> bool:
@@ -72,20 +75,31 @@ def load_context() -> Context:
     categories, problems = load_categories(
         DEFAULT_CATEGORIES_PATH, user_file if user_file.exists() else None
     )
-    _log_new_problems(problems)
-    return Context(config, settings, Locale(settings.language), categories, problems)
+    sites_file = config.data_dir / SITES_FILE_NAME
+    sites, site_problems = load_sites(
+        DEFAULT_SITES_PATH, sites_file if sites_file.exists() else None
+    )
+    _log_new_problems(problems, site_problems)
+    categories = replace(categories, site_categories=sites.categories)
+    return Context(
+        config, settings, Locale(settings.language), categories, problems, site_problems
+    )
 
 
-_logged: tuple[CategoryProblem, ...] = ()
+_logged: tuple[tuple[CategoryProblem, ...], ...] = ((), ())
 
 
-def _log_new_problems(problems: tuple[CategoryProblem, ...]) -> None:
+def _log_new_problems(
+    problems: tuple[CategoryProblem, ...], site_problems: tuple[CategoryProblem, ...]
+) -> None:
     """Every click runs the page again, so the same problem is logged only once."""
     global _logged
-    if problems != _logged:
+    if (problems, site_problems) != _logged:
         for problem in problems:
             logger.warning("Category file ignored: %s", problem)
-        _logged = problems
+        for problem in site_problems:
+            logger.warning("Site file ignored: %s", problem)
+        _logged = (problems, site_problems)
 
 
 def change_settings(context: Context, **changes: str) -> None:
@@ -122,6 +136,13 @@ def read_history(config: Config, day: date) -> History:
     """
     # Intervals after the day show whether the tracker was started again.
     return _history(str(config.data_dir), local_day_bounds(day)[0] - timedelta(days=1))
+
+
+@st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
+def schema_outdated(data_dir: str) -> bool:
+    """The database is older than this version, because the tracker was not restarted."""
+    version = readonly_schema_version(Path(data_dir))
+    return version is not None and version < SCHEMA_VERSION
 
 
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)

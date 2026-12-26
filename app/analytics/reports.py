@@ -28,7 +28,11 @@ def format_summary(day: date, summary: DaySummary) -> str:
     lines.append("")
 
     groups = [("System", summary.system_seconds), ("Other", summary.other_seconds)]
-    rows = summary.applications + [row for row in groups if row[1] >= MIN_LISTED_SECONDS]
+    rows = [
+        (_row_name(name, site, summary.site_processes), seconds)
+        for name, site, seconds in summary.applications
+    ]
+    rows += [row for row in groups if row[1] >= MIN_LISTED_SECONDS]
     if rows:
         lines += ["Active time by application", *_table(rows)]
     elif summary.active_seconds:
@@ -123,6 +127,13 @@ def _clock(time: datetime | None, day: date) -> str:
         return "?"
     local = time.astimezone()
     return f"{local:%H:%M}" if local.date() == day else f"{local:%Y-%m-%d %H:%M}"
+
+
+def _row_name(process: str, site: str | None, site_processes: frozenset[str]) -> str:
+    """A site with its browser, such as "YouTube (chrome.exe)"."""
+    if site:
+        return f"{site} ({process})"
+    return f"{process} (other sites)" if process in site_processes else process
 
 
 def _table(rows: list[tuple[str, float]]) -> list[str]:

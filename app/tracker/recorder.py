@@ -86,8 +86,9 @@ def _same_interval(first: Interval | None, second: Interval | None) -> bool:
     """Compare everything except the end and the status, which change over time."""
     if first is None or second is None:
         return first is second
-    return (first.process_name, first.activity_type, first.start_time_utc) == (
+    return (first.process_name, first.activity_type, first.site, first.start_time_utc) == (
         second.process_name,
         second.activity_type,
+        second.site,
         second.start_time_utc,
     )

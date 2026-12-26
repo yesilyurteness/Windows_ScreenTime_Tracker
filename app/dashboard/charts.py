@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import date, datetime
 from html import escape
 
-from app.analytics.activity import STATES, StateRun
+from app.analytics.activity import NO_RECORD, STATES, StateRun, StripBlock, strip_blocks
 from app.analytics.categories import CATEGORIES
 from app.dashboard.localization import Locale
 
@@ -19,6 +19,26 @@ _AXIS_STEPS = (1, 2, 3, 4, 6)
 _MAX_STEPS = 5
 _GAP = 2
 _TOP_CATEGORIES = 3
+# The server does not know how wide a strip is drawn. Blocks are sized for this width in
+# pixels, which is at the narrow end of the usual layouts, so they are wide enough there.
+STRIP_WIDTH = 800
+MIN_BLOCK_PIXELS = 3
+# "No record" is left out of the legend below this many seconds.
+MIN_LEGEND_SECONDS = 60
+
+# Each category keeps its colour wherever it stands in CATEGORIES. A new category gets a
+# new variable, so that no other one changes its colour. Meeting took the variable of
+# Media, which v1.1 removed.
+CATEGORY_COLORS = {
+    "Development": "cat-0",
+    "Browser": "cat-1",
+    "AI": "cat-2",
+    "Meeting": "cat-3",
+    "Other": "cat-4",
+    "System": "cat-5",
+    "Social media": "cat-social",
+    "Music": "cat-music",
+}
 
 Hours = list[dict[str, float]]
 # Day, active seconds and idle seconds. None for a day without a record.
@@ -27,7 +47,7 @@ DayRow = tuple[date, float | None]  # Day and active seconds.
 
 
 def category_color(category: str) -> str:
-    return f"var(--cat-{CATEGORIES.index(category)})"
+    return f"var(--{CATEGORY_COLORS[category]})"
 
 
 def category_chip(category: str) -> str:
@@ -38,18 +58,21 @@ def category_chip(category: str) -> str:
 
 
 def state_strip(runs: list[StateRun], start: datetime, end: datetime, locale: Locale) -> str:
-    """Blocks are placed at their time, so that they match the hour labels below."""
+    """Blocks are placed at their time, so that they match the hour labels below.
+
+    Only the drawing is simplified, see strip_blocks. The legend and the table show the runs.
+    """
     total = (end - start).total_seconds()
     blocks = []
-    for run in runs:
-        left = (run.start - start).total_seconds() / total * 100
-        width = run.seconds / total * 100
-        name, span = locale.text(f"state_{run.state}"), _span(run, end, locale)
+    for block in _blocks(runs, total, STRIP_WIDTH):
+        left = (block.start - start).total_seconds() / total * 100
+        width = block.seconds / total * 100
         blocks.append(
             _mark(
-                f"{name} {span} ({locale.duration(run.seconds)})",
-                _side(left + width / 2) + _state_class(run.state),
-                f"left:{left:.3f}%;width:calc({width:.3f}% - {_GAP}px);{_state_color(run.state)}",
+                _block_text(block, end, locale),
+                _side(left + width / 2) + _state_class(block.state),
+                f"left:{left:.3f}%;width:calc({width:.3f}% - {_GAP}px);"
+                f"{_state_color(block.state)}",
             )
         )
     hours = "".join(
@@ -61,27 +84,34 @@ def state_strip(runs: list[StateRun], start: datetime, end: datetime, locale: Lo
     )
 
 
-def mini_strip(runs: list[StateRun], start: datetime, end: datetime) -> str:
-    """The same states without texts. Only decoration, so screen readers skip it."""
-    total = (end - start).total_seconds()
-    blocks = "".join(
-        f'<span class="{_state_class(run.state).strip()}" style="'
-        f"left:{(run.start - start).total_seconds() / total:.3%};"
-        f'width:{run.seconds / total:.3%};{_state_color(run.state)}"></span>'
-        for run in runs
-    )
-    return f'<div class="stt-mini" aria-hidden="true">{blocks}</div>'
+def strip_legend(runs: list[StateRun], start: datetime, end: datetime, locale: Locale) -> str:
+    """The states that are drawn as at least one block, with their exact totals.
 
-
-def strip_legend(runs: list[StateRun], locale: Locale) -> str:
-    return _legend(
+    States that were only merged into other blocks follow in one line below. "No record"
+    is left out of it below MIN_LEGEND_SECONDS.
+    """
+    totals = {state: sum(run.seconds for run in runs if run.state == state) for state in STATES}
+    drawn = {block.state for block in _blocks(runs, (end - start).total_seconds(), STRIP_WIDTH)}
+    legend = _legend(
         (
             _chip(_state_color(state), _state_class(state)),
             locale.text(f"state_{state}"),
-            locale.duration(sum(run.seconds for run in runs if run.state == state)),
+            locale.duration(totals[state]),
         )
         for state in STATES
+        if state in drawn
     )
+    merged = [
+        f"{locale.text(f'state_{state}')} {locale.duration(totals[state])}"
+        for state in STATES
+        if state not in drawn
+        and totals[state] > 0
+        and (state != NO_RECORD or totals[state] >= MIN_LEGEND_SECONDS)
+    ]
+    if merged:
+        note = escape(locale.text("merged_states", states=", ".join(merged)))
+        legend += f'<p class="stt-note stt-num">{note}</p>'
+    return legend
 
 
 def strip_table(runs: list[StateRun], end: datetime, locale: Locale) -> str:
@@ -407,7 +437,24 @@ def _side(percent: float) -> str:
     return " stt-left" if percent < 25 else " stt-right" if percent > 75 else ""
 
 
-def _span(run: StateRun, day_end: datetime, locale: Locale) -> str:
+def _blocks(runs: list[StateRun], total_seconds: float, width: int) -> list[StripBlock]:
+    return strip_blocks(runs, MIN_BLOCK_PIXELS * total_seconds / width)
+
+
+def _block_text(block: StripBlock, day_end: datetime, locale: Locale) -> str:
+    """Such as "Active 14:02–14:31 (29m)", or the states inside a joined block."""
+    span = _span(block, day_end, locale)
+    if len(block.parts) == 1:
+        name = locale.text(f"state_{block.state}")
+        return f"{name} {span} ({locale.duration(block.seconds)})"
+    parts = ", ".join(
+        f"{locale.text(f'state_{state}')} {locale.duration(seconds)}"
+        for state, seconds in block.parts
+    )
+    return f"{span} · {parts}"
+
+
+def _span(run: StateRun | StripBlock, day_end: datetime, locale: Locale) -> str:
     end = "24:00" if run.end == day_end else locale.clock(run.end)
     return f"{locale.clock(run.start)}–{end}"
 

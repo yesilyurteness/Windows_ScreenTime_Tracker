@@ -20,7 +20,7 @@ _EN = {
     "running": "Tracking",
     "stopped": "Stopped",
     "last_record": "Last record {time}",
-    "version": "v1.0 · local data",
+    "version": "v1.1 · local data",
     "stopped_title": "The tracker is not running",
     "stopped_last": "Last record: {time}. Times after that are not counted.",
     "stopped_none": "Nothing has been recorded yet.",
@@ -75,8 +75,9 @@ _EN = {
     "apps_this_week": "Most used this week",
     "apps_week": "Most used that week",
     "no_active": "No active time recorded.",
-    "other_apps": "Other apps ({count})",
-    "other_apps_note": "Apps with less than 1 min of active time are combined in the last row.",
+    "other_apps": "Other ({count})",
+    "other_apps_note": "Apps and sites with less than 1 min of active time are combined in the "
+    "last row. Open it to see them.",
     "column_app": "App",
     "column_category": "Category",
     "column_active": "Active",
@@ -169,10 +170,28 @@ _EN = {
     "reason_unknown": "Unknown",
     "category_Development": "Development",
     "category_Browser": "Browser",
-    "category_Chat and AI": "Chat and AI",
-    "category_Media": "Media",
+    "category_AI": "AI",
+    "category_Meeting": "Meeting",
     "category_Other": "Other",
     "category_System": "System",
+    "category_Social media": "Social media",
+    "category_Music": "Music",
+    "sites_error": "The site file contains an error. Its entries are ignored and the default "
+    "sites are used.",
+    "other_sites": "other sites",
+    "session_open": "Signed in",
+    "session_locked": "Locked",
+    "session_started": "Started {time} · {duration}",
+    "merged_states": "Short periods merged into blocks: {states}",
+    "outdated_title": "Restart the tracker for the new version",
+    "outdated_body": "The database still has the previous format, so the sites in browsers "
+    "are not shown yet. Stop the tracker and start it again:",
+    "problem_no_sites_section": "only the section sites is allowed",
+    "problem_unknown_sites_section": "only the section sites is allowed, found: {found}",
+    "problem_site_not_a_mapping": "'{site}' must contain a category and titles",
+    "problem_unknown_site_category": "unknown category '{category}' for '{site}', use one of "
+    "these: {allowed}",
+    "problem_site_titles": "'{site}' needs a list of title patterns",
 }
 
 _TR = {
@@ -184,7 +203,7 @@ _TR = {
     "running": "Takip ediliyor",
     "stopped": "Durduruldu",
     "last_record": "Son kayıt {time}",
-    "version": "v1.0 · yerel veri",
+    "version": "v1.1 · yerel veri",
     "stopped_title": "Tracker çalışmıyor",
     "stopped_last": "Son kayıt: {time}. Sonraki süre sayılmıyor.",
     "stopped_none": "Henüz hiç kayıt yok.",
@@ -239,8 +258,9 @@ _TR = {
     "apps_this_week": "Bu hafta en çok kullanılanlar",
     "apps_week": "O hafta en çok kullanılanlar",
     "no_active": "Aktif süre kaydı yok.",
-    "other_apps": "Diğer uygulamalar ({count})",
-    "other_apps_note": "Aktif süresi 1 dakikanın altındaki uygulamalar son satırda toplanır.",
+    "other_apps": "Diğer ({count})",
+    "other_apps_note": "Aktif süresi 1 dakikanın altındaki uygulamalar ve siteler son satırda "
+    "toplanır. Görmek için satırı aç.",
     "column_app": "Uygulama",
     "column_category": "Kategori",
     "column_active": "Aktif",
@@ -334,10 +354,28 @@ _TR = {
     "reason_unknown": "Bilinmiyor",
     "category_Development": "Geliştirme",
     "category_Browser": "Tarayıcı",
-    "category_Chat and AI": "Sohbet ve YZ",
-    "category_Media": "Medya",
+    "category_AI": "Yapay zekâ",
+    "category_Meeting": "Toplantı",
     "category_Other": "Diğer",
     "category_System": "Sistem",
+    "category_Social media": "Sosyal medya",
+    "category_Music": "Müzik",
+    "sites_error": "Site dosyasında hata var. Dosyadaki girdiler yok sayılıyor ve varsayılan "
+    "siteler kullanılıyor.",
+    "other_sites": "diğer siteler",
+    "session_open": "Oturum açık",
+    "session_locked": "Oturum kilitli",
+    "session_started": "Başlangıç {time} · {duration}",
+    "merged_states": "Kısa dönemler bloklara katıldı: {states}",
+    "outdated_title": "Yeni sürüm için tracker'ı yeniden başlat",
+    "outdated_body": "Veritabanı hâlâ önceki biçimde, bu yüzden tarayıcıdaki siteler henüz "
+    "görünmüyor. Tracker'ı durdurup yeniden başlat:",
+    "problem_no_sites_section": "yalnızca sites bölümü kullanılabilir",
+    "problem_unknown_sites_section": "yalnızca sites bölümü kullanılabilir, bulunan: {found}",
+    "problem_site_not_a_mapping": "'{site}' bir kategori ve başlık kalıpları içermeli",
+    "problem_unknown_site_category": "'{site}' için bilinmeyen kategori '{category}', "
+    "şunlardan birini kullan: {allowed}",
+    "problem_site_titles": "'{site}' için bir başlık kalıbı listesi gerekli",
 }
 
 TEXTS = {"en": _EN, "tr": _TR}
@@ -351,8 +389,6 @@ _MONTHS = {
     "tr": "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara".split(),
 }
 _UNITS = {"en": ("h", "m"), "tr": (" sa", " dk")}
-
-
 class Locale:
     def __init__(self, language: str) -> None:
         self.language = language

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 import socket
 import subprocess
@@ -174,7 +175,10 @@ server.END_TIMEOUT_SECONDS = 2
 if sys.argv[4] == "hangs":
     asyncio.base_events.Server.wait_closed = lambda self: asyncio.Event().wait()
 folder = Path(sys.argv[3])
-print(server.open_dashboard(Config(1, 60, 60, "127.0.0.1", folder / "data", folder / "logs")))
+config = Config(1, 60, 60, "127.0.0.1", folder / "data", folder / "logs")
+from app.dashboard import data
+data.load_config = lambda path: config  # A page never reads the real data folder.
+print(server.open_dashboard(config))
 """
 
 
@@ -270,3 +274,214 @@ def test_errors_of_a_page_are_in_the_log(tmp_path):
     subprocess.run([sys.executable, "-c", PAGE_ERROR, str(tmp_path)], cwd=PROJECT, check=True)
     log = (tmp_path / server.LOG_FILE_NAME).read_text(encoding="utf-8")
     assert "Traceback" in log and "KeyError: 'example'" in log
+
+
+CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+FONT_FILES = sorted(path.name for path in (PROJECT / "app/dashboard/static").glob("*.woff2"))
+
+
+def test_font_files_and_their_licence_are_shipped():
+    assert FONT_FILES == [
+        "IBMPlexSans-Bold.woff2",
+        "IBMPlexSans-Medium.woff2",
+        "IBMPlexSans-Regular.woff2",
+        "IBMPlexSans-SemiBold.woff2",
+    ]
+    licence = (PROJECT / "app/dashboard/static/OFL.txt").read_text(encoding="utf-8")
+    assert "SIL OPEN FONT LICENSE" in licence.upper()
+
+
+def free_port():
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        return free.getsockname()[1]
+
+
+class Browser:
+    """Headless Chrome, driven through its DevTools protocol."""
+
+    def __init__(self, socket):
+        self._socket = socket
+        self._last_id = 0
+        self.events = []
+
+    def send(self, method, **params):
+        self._last_id += 1
+        self._socket.send(json.dumps({"id": self._last_id, "method": method, "params": params}))
+        while True:
+            message = json.loads(self._socket.recv(timeout=60))
+            if message.get("id") == self._last_id:
+                return message.get("result", {})
+            self.events.append(message)
+
+    def wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                self.events.append(json.loads(self._socket.recv(timeout=left)))
+            except TimeoutError:
+                break
+
+
+def open_browser(folder):
+    """Returns the process and a page target."""
+    import urllib.request
+
+    port = free_port()
+    process = subprocess.Popen(
+        [
+            str(CHROME),
+            "--headless=new",
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={folder}",
+            "--no-first-run",
+            "--window-size=1400,900",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            request = urllib.request.Request(f"http://127.0.0.1:{port}/json/new", method="PUT")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return process, json.load(response)["webSocketDebuggerUrl"]
+        except OSError:
+            if time.monotonic() >= deadline:
+                process.kill()
+                pytest.fail("Chrome does not answer")
+            time.sleep(0.2)
+
+
+@pytest.mark.skipif(not CHROME.is_file(), reason="Google Chrome is not installed")
+def test_browser_loads_the_fonts_from_this_server_only(tmp_path, instance_names):
+    """Checks real loading, not only the CSS value: a missing file falls back silently."""
+    from websockets.sync.client import connect  # Installed with Streamlit.
+
+    server_process = start_real_server(PROJECT, tmp_path, instance_names[2], grace=1000)
+    origin = f"http://127.0.0.1:{server_process.args[4]}"  # The port argument.
+    chrome, target = open_browser(tmp_path / "chrome")
+    try:
+        with connect(target, max_size=None) as socket:
+            browser = Browser(socket)
+            browser.send("Network.enable")
+            browser.send("Network.setCacheDisabled", cacheDisabled=True)
+            browser.send("Page.navigate", url=f"{origin}/")
+            browser.wait(10)
+            check = browser.send(
+                "Runtime.evaluate",
+                expression="document.fonts.ready.then(() => ["
+                "document.fonts.check('16px \"IBM Plex Sans\"'),"
+                "document.fonts.check('700 16px \"IBM Plex Sans\"')])",
+                awaitPromise=True,
+                returnByValue=True,
+            )
+    finally:
+        chrome.kill()
+        server_process.kill()
+        server_process.communicate()
+    assert check["result"]["value"] == [True, True]
+    requests = {
+        event["params"]["requestId"]: event["params"]["request"]["url"]
+        for event in browser.events
+        if event.get("method") == "Network.requestWillBeSent"
+    }
+    status = {
+        requests.get(event["params"]["requestId"]): event["params"]["response"]["status"]
+        for event in browser.events
+        if event.get("method") == "Network.responseReceived"
+    }
+    for name in FONT_FILES:
+        assert status.get(f"{origin}/app/static/{name}") == 200, name
+    local = (f"{origin}/", "data:", "blob:")
+    assert requests and all(url.startswith(local) for url in requests.values())
+
+
+MEASURE_COLUMNS = """(() => {
+  const grid = document.querySelector('.stt-apps');
+  if (!grid) return null;
+  const rows = [...grid.querySelectorAll('[role="row"], summary.stt-row')]
+    .filter((row) => row.getBoundingClientRect().height > 0);
+  return {
+    open: grid.querySelector('details').open,
+    roles: grid.getAttribute('role'),
+    rows: rows.map((row) => [...row.children].map((cell) => {
+      const box = cell.getBoundingClientRect();
+      return [Math.round(box.left * 10) / 10, Math.round(box.right * 10) / 10];
+    })),
+    names: rows.map((row) => row.children[0].textContent.trim()),
+  };
+})()"""
+
+
+def seed_short_apps(folder):
+    """Today: one long app and three below one minute, so that "Other (3)" opens."""
+    from datetime import datetime, timedelta
+
+    from app.database import repository
+    from app.database.connection import open_database
+    from app.tracker.intervals import Interval
+
+    engine = open_database(folder / "data")
+    start = datetime.now().astimezone().replace(hour=0, minute=5, second=0, microsecond=0)
+    with engine.begin() as connection:
+        for process, minutes in (("Code.exe", 30), ("a.exe", 0.5), ("b.exe", 0.4), ("c.exe", 0.3)):
+            end = start + timedelta(minutes=minutes)
+            repository.add_closed_interval(connection, Interval(process, "active", start, end))
+            start = end
+    engine.dispose()
+
+
+@pytest.mark.skipif(not CHROME.is_file(), reason="Google Chrome is not installed")
+def test_rows_inside_other_line_up_with_the_columns(tmp_path, instance_names):
+    """Measured in a browser, closed and open, on a wide and a narrow screen."""
+    from websockets.sync.client import connect  # Installed with Streamlit.
+
+    seed_short_apps(tmp_path)
+    server_process = start_real_server(PROJECT, tmp_path, instance_names[2], grace=1000)
+    origin = f"http://127.0.0.1:{server_process.args[4]}"  # The port argument.
+    chrome, target = open_browser(tmp_path / "chrome")
+    measured = {}
+    try:
+        with connect(target, max_size=None) as socket:
+            browser = Browser(socket)
+            for width in (1400, 600):
+                browser.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    width=width, height=1600, deviceScaleFactor=1, mobile=False,
+                )
+                browser.send("Page.navigate", url=f"{origin}/")
+                browser.wait(8)
+                for state in ("closed", "open"):
+                    if state == "open":
+                        browser.send(
+                            "Runtime.evaluate",
+                            expression="document.querySelector('.stt-apps summary').click()",
+                        )
+                        browser.wait(1)
+                    result = browser.send(
+                        "Runtime.evaluate", expression=MEASURE_COLUMNS, returnByValue=True
+                    )
+                    measured[width, state] = result["result"]["value"]
+    finally:
+        chrome.kill()
+        server_process.kill()
+        server_process.communicate()
+    for (width, state), table in measured.items():
+        assert table, (width, state)
+        assert table["roles"] == "table"  # Streamlit keeps the roles.
+        assert table["open"] == (state == "open")
+        names = table["names"]
+        assert names[0] == "App" and "Other (3)" in names
+        inside = ["a.exe", "b.exe", "c.exe"]  # Each row reads name, then exe.
+        shown = [any(row.endswith(exe) for row in names) for exe in inside]
+        assert shown == [state == "open"] * 3, (width, state, names)
+        first = table["rows"][0]
+        assert len(first) == 3
+        for row, name in zip(table["rows"], names):
+            assert len(row) == 3, name
+            for cell, column in zip(row, first):
+                assert abs(cell[0] - column[0]) <= 0.5 and abs(cell[1] - column[1]) <= 0.5, (
+                    width, state, name, row, first,
+                )

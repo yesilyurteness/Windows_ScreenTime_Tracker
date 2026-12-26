@@ -1,6 +1,7 @@
 """Foreground process detection.
 
-Only the process name is read, never the window title or the executable path.
+Only the process name and the window handle are read here, never the window title or the
+executable path. browser.py reads the title of browser windows, and keeps it in memory.
 """
 
 import logging
@@ -19,13 +20,18 @@ _window_missing = False
 
 def get_foreground_process_name() -> str | None:
     """Return the foreground process name, or None if it cannot be determined."""
+    return get_foreground_window()[1]
+
+
+def get_foreground_window() -> tuple[int | None, str | None]:
+    """Return the foreground window handle and its process name. Either can be None."""
     global _window_missing
     hwnd = win32gui.GetForegroundWindow()
     if not hwnd:
         if not _window_missing:  # It can stay missing for minutes, with one check per second.
             logger.debug("No foreground window")
         _window_missing = True
-        return None
+        return None, None
     _window_missing = False
 
     thread_id, pid = win32process.GetWindowThreadProcessId(hwnd)
@@ -33,12 +39,12 @@ def get_foreground_process_name() -> str | None:
     # raise. The pid is then an arbitrary number and must not be used.
     if not thread_id:
         logger.debug("Foreground window closed before its process was read")
-        return None
+        return None, None
 
     name = _process_name(pid)
     if name is None or name.lower() != UWP_FRAME_HOST:
-        return name
-    return _hosted_process_name(hwnd, pid) or name
+        return hwnd, name
+    return hwnd, _hosted_process_name(hwnd, pid) or name
 
 
 def _hosted_process_name(frame_hwnd: int, frame_pid: int) -> str | None:

@@ -8,6 +8,8 @@ from pathlib import Path
 import yaml
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+DEFAULT_BROWSERS = ("chrome.exe", "msedge.exe")
+DEFAULT_EVENT_IMPORT_MINUTES = 15
 
 
 class ConfigError(Exception):
@@ -22,6 +24,9 @@ class Config:
     dashboard_host: str
     data_dir: Path
     log_dir: Path
+    # Optional in the file. Process names in lower case.
+    browsers: tuple[str, ...] = DEFAULT_BROWSERS
+    event_import_interval_minutes: float = DEFAULT_EVENT_IMPORT_MINUTES
 
 
 def load_config(path: Path) -> Config:
@@ -41,7 +46,29 @@ def load_config(path: Path) -> Config:
         dashboard_host=_loopback_host(raw, "dashboard", "host"),
         data_dir=_absolute_path(raw, "paths", "data_dir"),
         log_dir=_absolute_path(raw, "paths", "log_dir"),
+        browsers=_browsers(raw, "tracker", "browsers"),
+        event_import_interval_minutes=(
+            _positive_number(raw, "tracker", "event_import_interval_minutes")
+            if _has(raw, "tracker", "event_import_interval_minutes")
+            else DEFAULT_EVENT_IMPORT_MINUTES
+        ),
     )
+
+
+def _has(raw: object, section: str, key: str) -> bool:
+    values = raw.get(section) if isinstance(raw, dict) else None
+    return isinstance(values, dict) and values.get(key) is not None
+
+
+def _browsers(raw: object, section: str, key: str) -> tuple[str, ...]:
+    if not _has(raw, section, key):
+        return DEFAULT_BROWSERS
+    value = raw[section][key]
+    if not isinstance(value, list) or not all(
+        isinstance(name, str) and name.strip() for name in value
+    ):
+        raise ConfigError(f"{section}.{key} must be a list of process names, got {value!r}")
+    return tuple(name.strip().lower() for name in value)
 
 
 def _get(raw: object, section: str, key: str) -> object:

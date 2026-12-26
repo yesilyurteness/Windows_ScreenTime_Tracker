@@ -33,7 +33,7 @@ def test_format_summary():
         idle_seconds=2460,
         passive_seconds=3900,
         locked_seconds=720,
-        applications=[("Code.exe", 7260), ("chrome.exe", 3480)],
+        applications=[("Code.exe", None, 7260), ("chrome.exe", None, 3480)],
         system_seconds=300,
         other_seconds=60,
         estimated_count=2,
@@ -82,7 +82,7 @@ def test_format_summary_of_an_empty_day():
 def test_system_and_other_are_listed_from_one_minute(seconds, rows):
     summary = DaySummary(
         active_seconds=600 + 2 * seconds,
-        applications=[("a.exe", 600)],
+        applications=[("a.exe", None, 600)],
         system_seconds=seconds,
         other_seconds=seconds,
     )
@@ -104,3 +104,29 @@ def test_active_time_without_any_listed_row_is_not_reported_as_missing():
     lines = format_summary(DAY, summary).splitlines()
     assert lines[2] == "Active   1 min"
     assert lines[7:] == ["No application reached one minute of active time."]
+
+
+def test_sites_are_rows_of_their_own():
+    summary = DaySummary(
+        active_seconds=3600,
+        applications=[
+            ("chrome.exe", "YouTube", 1800),
+            ("chrome.exe", None, 1200),
+            ("Code.exe", None, 600),
+        ],
+        other_seconds=60,
+        site_processes=frozenset({"chrome.exe"}),
+    )
+    lines = format_summary(DAY, summary).splitlines()
+    start = lines.index("Active time by application")
+    assert lines[start + 1 :] == [
+        "YouTube (chrome.exe)      30 min",
+        "chrome.exe (other sites)  20 min",
+        "Code.exe                  10 min",
+        "Other                     1 min",
+    ]
+
+
+def test_browser_without_sites_keeps_its_name():
+    summary = DaySummary(active_seconds=600, applications=[("chrome.exe", None, 600)])
+    assert "chrome.exe  10 min" in format_summary(DAY, summary)

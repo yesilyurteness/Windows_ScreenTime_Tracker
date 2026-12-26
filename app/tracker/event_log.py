@@ -110,19 +110,22 @@ class LogEntry:
     raw_event_id: str
 
 
-def import_events(engine: Engine) -> int:
+def import_events(engine: Engine, since_utc: datetime | None = None) -> int:
     """Store the events that are not in the database yet and return their number.
 
-    Always reads the last 30 days, or back to the last imported event if that is older.
-    Continuing after the highest record number could miss events once the log was cleared.
+    Without since_utc, reads the last 30 days, or back to the last imported event if that is
+    older. Continuing after the highest record number could miss events once the log was
+    cleared. The tracker passes since_utc while it runs, to read only the recent events.
     Events that are already stored are skipped, even if another process adds them right now.
     """
-    # Not in the writing transaction: one that begins with a read fails at once, instead of
-    # waiting, if another process writes in between.
-    with engine.connect() as connection:
-        latest = repository.latest_event_time(connection, EVENTLOG)
-    since = utc_now() - timedelta(days=MAX_DAYS)
-    entries = read_events(min(since, latest) if latest else since)
+    if since_utc is None:
+        # Not in the writing transaction: one that begins with a read fails at once, instead
+        # of waiting, if another process writes in between.
+        with engine.connect() as connection:
+            latest = repository.latest_event_time(connection, EVENTLOG)
+        since = utc_now() - timedelta(days=MAX_DAYS)
+        since_utc = min(since, latest) if latest else since
+    entries = read_events(since_utc)
     with engine.begin() as connection:
         return sum(
             repository.add_system_event(

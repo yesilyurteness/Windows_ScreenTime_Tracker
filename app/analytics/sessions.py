@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 
-from app.tracker.intervals import ACTIVE, ESTIMATED, IDLE, LOCKED, Interval
+from app.tracker.intervals import ACTIVE, ESTIMATED, IDLE, LOCKED, OPEN, Interval
 from app.tracker.system_monitor import (
     CONSOLE,
     ENDSESSION,
@@ -196,6 +196,30 @@ def report_day(day: date, history: History) -> DayReport:
         ),
         stops=[stop for stop in history.stops if start <= stop.time < end],
     )
+
+
+@dataclass(frozen=True)
+class CurrentStatus:
+    """What is known about now. A start is None if it is unknown."""
+
+    session_start: datetime | None = None
+    session_locked: bool = False
+
+
+def current_status(history: History) -> CurrentStatus:
+    """The session in progress, from the stored records.
+
+    A session is in progress if no end is known. Locked means that the newest interval is
+    a locked one that is still open, so this needs a running tracker.
+    """
+    session = history.sessions[-1] if history.sessions else None
+    if session is None or session.end_reason is not None:
+        session = None
+    newest = max(history.intervals, key=lambda item: item.start_time_utc, default=None)
+    locked = bool(
+        session and newest and newest.activity_type == LOCKED and newest.status == OPEN
+    )
+    return CurrentStatus(session_start=session.start if session else None, session_locked=locked)
 
 
 def off_periods(history: History) -> list[tuple[datetime, datetime]]:

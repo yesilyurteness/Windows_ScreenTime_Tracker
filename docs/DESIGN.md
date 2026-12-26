@@ -1,4 +1,4 @@
-# Screen Time Tracker – Dashboard Design (v1.0)
+# Screen Time Tracker – Dashboard Design (v1.1)
 
 This is the design spec for the Streamlit dashboard. The mockups in
 `docs/design/mockups/` (local only, not in the repo) are the visual reference:
@@ -61,20 +61,27 @@ Touch targets ≥ 44px. Spacing: page padding 28/32px, section gap 24px.
 
 ### Category palette (fixed order, validated)
 
-Validated with the dataviz palette validator (light and dark, all hard checks
-pass). Colour follows the category, never its rank.
+Validated with the dataviz palette validator (light on `#FFFFFF`, dark on
+`#171B22`, all hard checks of adjacent pairs pass in this order; worst adjacent
+CVD ΔE 11.8 light, 10.1 dark). Meeting took the token and colour of Media, which
+v1.1 removed. Some non-adjacent pairs are close under `--pairs all`; legend and
+table views carry identity. Colour follows the category, never
+its rank: `charts.CATEGORY_COLORS` maps each name to its own token, so adding a
+category changes no other colour. A test pins the mapping.
 
-| # | Category | Light | Dark |
-|---|---|---|---|
-| 1 | Development | `#257de0` | `#338ced` |
-| 2 | Browser | `#f47230` | `#e76624` |
-| 3 | Chat and AI | `#00b894` | `#00a888` |
-| 4 | Media | `#f2a600` | `#d28e05` |
-| 5 | Other | `#ee7fac` | `#e24d8b` |
-| – | System (context grey) | `#8A919E` | `#7A8290` |
+| # | Category | Token | Light | Dark |
+|---|---|---|---|---|
+| 1 | Development | `cat-0` | `#257de0` | `#338ced` |
+| 2 | Browser | `cat-1` | `#f47230` | `#e76624` |
+| 3 | AI (was "Chat and AI") | `cat-2` | `#00b894` | `#00a888` |
+| 4 | Meeting (v1.1, token of the removed Media) | `cat-3` | `#f2a600` | `#d28e05` |
+| 5 | Social media (v1.1) | `cat-social` | `#6a4ce2` | `#9887ef` |
+| 6 | Music (v1.1) | `cat-music` | `#008a17` | `#0aac23` |
+| 7 | Other | `cat-4` | `#ee7fac` | `#e24d8b` |
+| – | System (context grey) | `cat-5` | `#8A919E` | `#7A8290` |
 
-Light-mode contrast of slots 2–5 is below 3:1, so every category chart **must**
-have a legend and a table view.
+Light-mode contrast of several slots is below 3:1 (Social media: validator WARN), so
+every category chart **must** have a legend and a table view.
 
 ### State palette (validated)
 
@@ -102,6 +109,11 @@ trend all use the Active blue.
 
 The same on every page, 220px wide, from top to bottom:
 
+Every text in the menu is IBM Plex Sans, like the page title (a rule on all
+sidebar elements except icons); no Streamlit font remains. The brand name,
+"Tracking" and the session title use the weight of the title (700) at a
+smaller size.
+
 1. **Brand**: icon (26px), "Screen Time Tracker" in both languages, below it
    "Local · Windows". The name stands on the line of the page title.
 2. **Links**: Screen Time, Reports, System history. The active one has a
@@ -110,10 +122,16 @@ The same on every page, 220px wide, from top to bottom:
 4. **Tracker state**: running → good-colour dot + "Tracking"; stopped → warning
    icon + "Stopped". Below it "Last record 23:31". Source: the same check as
    `--status`.
-5. **Active today**: active time of today and a 6px strip with the same states
-   as "How the day went", without gaps and texts (`aria-hidden`). It always
-   shows today, whatever date the page shows. "–" without a record.
-6. At the bottom: EN|TR, theme button, "v1.0 · local data".
+5. **Session** (v1.1), in the same style: a title in the weight of the page
+   title, 13px, "Signed in" / "Oturum açık", or "Locked" / "Oturum kilitli"
+   while the newest interval is an open locked one. Below it, muted:
+   "Started 13:10 · 2h 58m" / "Başlangıç 13:10 · 2 sa 58 dk" (with the date if
+   the session began on an earlier day). The value comes from
+   `sessions.current_status`, the same history as System history. Nothing is
+   shown while the start is unknown.
+6. **Active today**: active time of today, without a strip. It always shows today,
+   whatever date the page shows. "–" without a record.
+7. At the bottom: EN|TR, theme button, "v1.1 · local data".
 
 The page header holds only the title and the controls of that page. While the
 menu is closed, the page starts below the button that opens it.
@@ -145,11 +163,11 @@ disabled on today), then on the right: Day|Week.
      app between consecutive active intervals of a day. System processes and `explorer.exe` are skipped:
      Code → Start menu → Chrome is one switch.
    - Week: Daily average (days with a record, without today), Idle, App switches.
-4. **Day only: "How the day went" state strip** (card): 00–24 h, one block per
-   state run, placed at its real time, 2px gaps, hour labels 00/06/12/18/24,
-   legend with totals per state. "Asleep or off" is passive time plus time in
-   which the Event Log proves that the computer was off. Any other gap is
-   "No record". Hours still to come stay empty and are not counted.
+4. **Day only: "How the day went" state strip** (card): 00–24 h, blocks placed
+   at their real time, hour labels 00/06/12/18/24, legend with totals per state.
+   "Asleep or off" is passive time plus time in which the Event Log proves that
+   the computer was off. Any other gap is "No record". Hours still to come stay
+   empty and are not counted. See "State strips" below for how blocks are drawn.
 5. **Day: "Active time by hour"** (card): stacked bars per hour by category,
    category legend above, y axis 0/15/30/45/60 min with hairline grid, 2px gap
    between stacked segments, only the top segment rounded.
@@ -159,10 +177,28 @@ disabled on today), then on the right: Day|Week.
    "–" in the table.
 6. **Categories** and **Most used** (two cards side by side, wrap on narrow
    screens). Titles name the scope ("Categories today" / "Categories this
-   week"). Most used is a table: App (name + exe), Category (colour chip +
-   name), Active. Below the apps, one row "System" combines the system
-   processes, and a last row "Other apps (N)" without a category combines apps
-   under 1 min. It is not the category Other.
+   week"). Most used is a flat table: App (name + exe), Category (colour chip +
+   name), Active. Each known site is a row of its own, sorted with the apps by
+   time: site name, browser name below it ("Google Chrome"), the site's
+   category. The browser's row keeps only the time without a known site:
+   "Google Chrome", below it "chrome.exe · other sites", category Browser.
+   Below them, one row "System" combines the system processes, and a last row
+   "Other (N)" without a category combines apps and sites under 1 min. It is
+   not the category Other.
+   - "Other (N)" is the only row that opens. It lists those apps and sites
+     with name, detail, category and duration.
+   - The table is one CSS grid with three columns (`minmax(0, 1fr) auto
+     auto`) and ARIA table roles (table, row, columnheader, rowheader, cell).
+     Every row and the `<details>` use `grid-template-columns: subgrid`; the
+     content box of the disclosure (`::details-content`) is `display:
+     contents`, so the rows inside it are items of the same subgrid and line
+     up with the columns. Closed, they are hidden by `display: none`. A
+     `<table>` cannot share its columns across a `<details>`. A browser test
+     measures the cell edges closed and open, at 1400 and 600 px.
+   - It opens with a native `<details>`/`<summary>`: no script, Enter or
+     Space on the focused summary toggles it, and the browser reports the
+     expanded state. A triangle rotates 90° when open (no motion with
+     `prefers-reduced-motion`).
 
 ## Page: Reports
 
@@ -190,6 +226,34 @@ disabled on today), then on the right: Day|Week.
 - **Why the tracker stopped** table: When, Reason, Last record (good icon +
   "Closed cleanly" or warning icon + "1 interval estimated").
 - All values are those of `run.py --sessions`.
+
+## State strips (v1.1)
+
+Applies to "How the day went" and the System history strip. **Only the
+drawing is simplified** (`activity.strip_blocks`); legend totals, tooltips'
+durations and "Show as table" use the raw runs.
+
+- Neighbouring runs with the same state are one block, so a gap appears only
+  between different states.
+- "No record" shorter than 2 min between two records joins the block before.
+- A block that would be narrower than 3 px joins its longer neighbour. The
+  server does not know the drawn width, so the sizes assume 800 px (the
+  narrow end of the usual layouts).
+- A joined block keeps the colour of the block that took it in, and its tooltip
+  lists the states inside, longest first: "14:02–14:31 · Active 27m, Idle 2m".
+- The legend names only the states drawn as at least one block, with their
+  raw totals. States that only joined other blocks follow in one line below:
+  "Short periods merged into blocks: Idle 6m, Locked <1m" / "Kısa dönemler
+  bloklara katıldı: Boşta 6 dk, Kilitli <1 dk". Without such states, the line
+  is not shown.
+- "No record" is named only from 1 min.
+
+## Old database
+
+Until the tracker is restarted after an update, the database can still have
+the previous schema (v2). The dashboard then reads it as it is (no sites) and
+shows a banner "Restart the tracker for the new version" with the stop and
+start commands, instead of an error page.
 
 ## Charts: interaction and accessibility (all charts)
 

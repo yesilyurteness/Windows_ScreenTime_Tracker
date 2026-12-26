@@ -2,13 +2,16 @@
 
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 from sqlalchemy import Connection, Engine, text
 
 from app.database.models import metadata
 from app.utils.time_utils import utc_now
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+# The dashboard can still read this version. It lacks only the site column.
+OLDEST_READABLE_VERSION = 2
 
 
 class SchemaError(Exception):
@@ -26,8 +29,11 @@ def migrate(engine: Engine) -> None:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         version = _read_version(connection)
         if version == 1:
-            _back_up(engine, version)
+            _back_up(engine, f"{engine.url.database}.v1-{utc_now():%Y%m%dT%H%M%S%fZ}.bak")
             _migrate_v1(connection)
+        elif version == 2:
+            _back_up(engine, str(v2_backup_path(Path(engine.url.database))))
+            _migrate_v2(connection)
         else:
             metadata.create_all(connection)
         connection.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
@@ -43,16 +49,28 @@ def _read_version(connection: Connection) -> int:
     return version
 
 
-def _back_up(engine: Engine, version: int) -> None:
+def v2_backup_path(database: Path) -> Path:
+    """screen_time.v2-backup.db next to the database. An existing one is never replaced."""
+    target = database.with_name(f"{database.stem}.v2-backup.db")
+    if target.exists():
+        target = database.with_name(f"{database.stem}.v2-backup-{utc_now():%Y%m%dT%H%M%S%fZ}.db")
+    return target
+
+
+def _back_up(engine: Engine, target: str) -> None:
     """Copy the database next to itself.
 
     SQLite's backup also includes committed data that is still in the WAL file, which a
     copy of the main file would miss.
     """
     path = engine.url.database
-    target = f"{path}.v{version}-{utc_now():%Y%m%dT%H%M%S%fZ}.bak"
     with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(target)) as backup:
         source.backup(backup)
+
+
+def _migrate_v2(connection: Connection) -> None:
+    """Add the site of browser intervals. Older rows keep NULL."""
+    connection.execute(text("ALTER TABLE usage_intervals ADD COLUMN site VARCHAR"))
 
 
 def _migrate_v1(connection: Connection) -> None:

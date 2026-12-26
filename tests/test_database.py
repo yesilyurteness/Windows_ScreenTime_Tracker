@@ -59,6 +59,7 @@ def test_open_database_creates_folder_and_schema(db, tmp_path):
         "duration_seconds",
         "status",
         "created_at_utc",
+        "site",
     }
     (index,) = inspect(db).get_indexes("usage_intervals")
     assert index["column_names"] == ["end_time_utc"]

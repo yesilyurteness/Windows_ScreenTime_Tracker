@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.analytics import categories
+from app.analytics import categories, sites
 from app.analytics.categories import CATEGORIES, CategoryProblem
 from app.analytics.sessions import UNEXPECTED, UNKNOWN, UNKNOWN_SHUTDOWN
 from app.analytics.trends import Coverage
@@ -35,8 +35,10 @@ def test_every_category_has_a_name():
     assert [TR.category(name) for name in CATEGORIES] == [
         "Geliştirme",
         "Tarayıcı",
-        "Sohbet ve YZ",
-        "Medya",
+        "Yapay zekâ",
+        "Toplantı",
+        "Sosyal medya",
+        "Müzik",
         "Diğer",
         "Sistem",
     ]
@@ -106,18 +108,19 @@ def test_counts_and_minimum_durations():
 
 
 def test_category_problem_is_translated():
-    values = {"category": "Deneme", "allowed": "Media, Other"}
+    values = {"category": "Deneme", "allowed": "Meeting, Other"}
     problem = CategoryProblem("categories.yaml", "unknown_category", values)
     assert EN.problem(problem) == (
-        "categories.yaml: unknown category 'Deneme', use one of these: Media, Other"
+        "categories.yaml: unknown category 'Deneme', use one of these: Meeting, Other"
     )
     assert TR.problem(problem) == (
-        "categories.yaml: bilinmeyen kategori 'Deneme', şunlardan birini kullan: Media, Other"
+        "categories.yaml: bilinmeyen kategori 'Deneme', şunlardan birini kullan: Meeting, Other"
     )
 
 
 def test_every_category_problem_has_a_text():
     source = Path(categories.__file__).read_text(encoding="utf-8")
+    source += Path(sites.__file__).read_text(encoding="utf-8")
     codes = set(re.findall(r'raise CategoryError\(\s*"(\w+)"', source))
     assert len(codes) > 5
     assert {f"problem_{code}" for code in codes} == {

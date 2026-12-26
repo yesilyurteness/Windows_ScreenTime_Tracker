@@ -27,13 +27,15 @@ TOKENS = {
         "axis": "#B9BEC7",
         "good": "#00873C",
         "warning": "#B45309",
-        # Categories in their fixed order.
+        # Categories, named in charts.CATEGORY_COLORS. Meeting, Social media and Music: v1.1.
         "cat-0": "#257de0",
         "cat-1": "#f47230",
         "cat-2": "#00b894",
         "cat-3": "#f2a600",
         "cat-4": "#ee7fac",
         "cat-5": "#8A919E",
+        "cat-social": "#6a4ce2",
+        "cat-music": "#008a17",
         "active": "#3A73C0",
         "idle": "#7FA9E6",
         "locked": "#E09A63",
@@ -62,6 +64,8 @@ TOKENS = {
         "cat-3": "#d28e05",
         "cat-4": "#e24d8b",
         "cat-5": "#7A8290",
+        "cat-social": "#9887ef",
+        "cat-music": "#0aac23",
         "active": "#6A9EE6",
         "idle": "#3A6AAE",
         "locked": "#CC8850",
@@ -89,6 +93,9 @@ _NAV_ICONS = ("clock", "bars", "computer")  # In the order of the pages.
 _CSS = """
 .stApp, .stMain { background: var(--bg); color: var(--ink); }
 .stApp, .stApp button, .stApp p { font-family: "IBM Plex Sans", system-ui, sans-serif; }
+/* Streamlit sets its own font on many elements of the menu. Its icons are a font as well. */
+[data-testid="stSidebar"] *:not(code, [data-testid="stIconMaterial"]) {
+  font-family: "IBM Plex Sans", system-ui, sans-serif !important; }
 .stMainBlockContainer { padding: 28px 32px 48px; max-width: none; }
 .stMainBlockContainer > .stVerticalBlock { gap: 24px; }
 [data-testid="stHeader"] { background: transparent; }
@@ -150,20 +157,19 @@ _CSS = """
 .stt-brand strong { display: block; font-size: 15px; line-height: 26px; font-weight: 700;
   white-space: nowrap; }
 .stt-brand div > span { display: block; font-size: 12px; line-height: 16px; }
+/* The weight of the page title, smaller. */
 .stt-state strong { display: flex; align-items: center; gap: 8px; font-size: 14px;
-  font-weight: 600; }
+  font-weight: 700; }
 .stt-state > span, .stt-today > span, .stt-version { display: block; font-size: 13px;
   color: var(--muted); }
 .stt-state > span { margin: 2px 0 0 18px; }
 .stt-state strong:has(.stt-icon) + span { margin-left: 24px; }
 .stt-state .stt-icon { width: 16px; height: 16px; background: var(--warning); }
 .stt-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); }
+.stt-session { margin-top: 12px; }
+.stt-session strong { font-size: 13px; font-weight: 700; }
 .stt-today { margin-top: 18px; }
 .stt-today strong { display: block; font-size: 20px; line-height: 1.4; font-weight: 700; }
-.stt-mini { position: relative; height: 6px; margin-top: 8px; border-radius: 3px;
-  overflow: hidden; background: var(--track); }
-.stt-mini span { position: absolute; top: 0; height: 100%; min-width: 1px; }
-.stt-mini .stt-none { background: var(--sidebar); }
 [data-testid="stSidebarNavLink"] { min-height: 44px; gap: 10px; padding: 0 8px;
   border-radius: 8px; background: transparent; }
 [data-testid="stSidebarNavLink"] p { font-size: 15px; font-weight: 500; color: var(--muted); }
@@ -321,6 +327,39 @@ _CSS = """
 .stt-table .stt-check { background: var(--good); }
 .stt-table .stt-warning { background: var(--warning); }
 .stt-table small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+/* Most used: one grid. Every row, the disclosure and its content take the same three
+   columns (subgrid), so the rows inside "Other (N)" line up with the others. */
+.stApp .stt-apps { display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  font-size: 14px; color: var(--ink); }
+.stt-apps .stt-row, .stt-more { display: grid; grid-column: 1 / -1;
+  grid-template-columns: subgrid; }
+/* The box that holds the content of the disclosure takes no columns of its own: its rows
+   are items of the disclosure's subgrid. Closed, they are hidden here. */
+.stt-more::details-content { display: contents; }
+.stt-more:not([open]) > .stt-sub { display: none; }
+.stt-apps .stt-row { align-items: center; border-bottom: 1px solid var(--border); }
+.stt-apps .stt-row > * { padding: 8px 12px; overflow-wrap: anywhere; }
+.stt-apps .stt-head > * { font-weight: 600; color: var(--muted); }
+.stt-apps [role="rowheader"] { font-weight: 500; }
+.stt-apps .stt-value { text-align: right; font-variant-numeric: tabular-nums; }
+.stt-apps .stt-row:not(.stt-head) .stt-value { font-weight: 600; }
+.stt-apps small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+.stt-apps > .stt-row:last-child, .stt-more:last-child:not([open]) summary,
+.stt-more:last-child .stt-row:last-child { border-bottom: 0; }
+.stt-apps .stt-sub [role="rowheader"] { padding-left: 31px; font-weight: 400; }
+/* Rows that open: a native disclosure, so the keyboard and screen readers need no script. */
+.stt-more summary { min-height: 24px; cursor: pointer; list-style: none; }
+.stt-more summary::-webkit-details-marker { display: none; }
+.stt-more summary > :first-child { display: flex; align-items: center; gap: 6px;
+  font-weight: 500; }
+.stt-more summary > :first-child::before { content: ""; flex: none; width: 0; height: 0;
+  border-style: solid; border-width: 5px 0 5px 7px;
+  border-color: transparent transparent transparent currentColor; transition: transform 0.15s; }
+.stt-more[open] summary > :first-child::before { transform: rotate(90deg); }
+.stt-more summary:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.stt-more summary:hover { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) {
+  .stt-more summary > :first-child::before { transition: none; } }
 """
 
 

@@ -25,6 +25,9 @@ class Interval:
     Closed intervals end after they start. Open and estimated ones end at the last known
     time, which can equal the start. process_name is None only for passive and locked
     intervals. Their time is neither active nor idle.
+
+    site is the name of a known website in a browser, from config/sites.yaml. It is None for
+    every other window, and the window title itself is never kept.
     """
 
     process_name: str | None
@@ -32,6 +35,7 @@ class Interval:
     start_time_utc: datetime
     end_time_utc: datetime
     status: str = CLOSED
+    site: str | None = None
 
     @property
     def duration_seconds(self) -> float:
@@ -42,6 +46,7 @@ class _OpenInterval(NamedTuple):
     process_name: str | None
     activity_type: str
     start: datetime
+    site: str | None = None
 
 
 class IntervalTracker:
@@ -86,7 +91,7 @@ class IntervalTracker:
         """The interval in progress, measured up to the last sample or event."""
         if self._open is None:
             return None
-        return Interval(*self._open, self._last_utc, OPEN)
+        return _interval(self._open, self._last_utc, OPEN)
 
     def observe(
         self,
@@ -94,8 +99,11 @@ class IntervalTracker:
         now_monotonic: float,
         process_name: str | None,
         idle_seconds: float,
+        site: str | None = None,
     ) -> list[Interval]:
         """Process one sample and return the intervals it closed.
+
+        A change of site in the same browser starts a new interval, like a change of process.
 
         Usually zero or one. Two after a gap (the old interval and the passive one), or when
         the idle threshold is reached in the same sample as an application change: the idle
@@ -122,15 +130,19 @@ class IntervalTracker:
             # Idle begins at the last input, not when the threshold is reached.
             idle_start = max(now - timedelta(seconds=idle_seconds), old.start)
             closed.append(self._close_at(idle_start))
-            self._open = _OpenInterval(old.process_name, IDLE, idle_start)
+            self._open = _OpenInterval(old.process_name, IDLE, idle_start, old.site)
 
-        if self._open and self._open[:2] != (process, activity):
+        if self._open and (self._open.process_name, self._open.activity_type, self._open.site) != (
+            process,
+            activity,
+            site,
+        ):
             closed.append(self._close_at(now))
 
         if self._open is None:
             # After an unlock or resume event, tracking continues from that event.
             start = now if closed or self._last_utc is None else self._last_utc
-            self._open = _OpenInterval(process, activity, start)
+            self._open = _OpenInterval(process, activity, start, site)
 
         self._set_last(now, now_monotonic)
         return _without_empty(closed)
@@ -200,9 +212,15 @@ class IntervalTracker:
 
     def _close_at(self, end: datetime) -> Interval | None:
         """Clear the open interval. Returns None if it has no duration."""
-        process_name, activity_type, start = self._open
+        current = self._open
         self._open = None
-        return Interval(process_name, activity_type, start, end) if end > start else None
+        return _interval(current, end) if end > current.start else None
+
+
+def _interval(current: _OpenInterval, end: datetime, status: str = CLOSED) -> Interval:
+    return Interval(
+        current.process_name, current.activity_type, current.start, end, status, current.site
+    )
 
 
 def _without_empty(intervals: list[Interval | None]) -> list[Interval]:

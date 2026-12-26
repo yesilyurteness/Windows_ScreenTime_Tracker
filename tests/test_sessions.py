@@ -3,7 +3,13 @@ from datetime import date, datetime, timezone
 import pytest
 
 from app.analytics.reports import format_sessions
-from app.analytics.sessions import build_history, off_periods, report_day
+from app.analytics.sessions import (
+    CurrentStatus,
+    build_history,
+    current_status,
+    off_periods,
+    report_day,
+)
 from app.tracker.intervals import Interval
 from app.tracker.system_monitor import StoredEvent
 
@@ -385,3 +391,40 @@ def test_lock_of_an_earlier_session_does_not_hide_a_new_one():
     events = [*BOOT, live("lock", "16:00"), *POWER_OFF, log("os_start", "18:00")]
     intervals = [tracked("16:00", "16:59", "locked"), tracked("18:01", "18:05", "locked")]
     assert report(events, intervals, now=at("19:00")).lock_count == 2
+
+
+# What is known about now
+
+
+def status(events, intervals=(), now=A_WEEK_LATER):
+    return current_status(build_history(events, list(intervals), now))
+
+
+def test_current_session():
+    found = status([log("os_start", "08:00", "fast startup"), log("logon", "08:01")])
+    assert found == CurrentStatus(session_start=at("08:01"))
+
+
+def test_ended_session_is_not_current():
+    found = status(
+        [
+            log("os_start", "08:00", "full boot"),
+            log("logon", "08:01"),
+            log("logoff", "09:00"),
+            log("os_stop", "09:01"),
+        ]
+    )
+    assert found == CurrentStatus()
+
+
+def test_unknown_start_is_none():
+    assert status([]) == CurrentStatus()
+
+
+def test_locked_while_the_newest_interval_is_an_open_locked_one():
+    events = [log("os_start", "08:00", "full boot"), log("logon", "08:01")]
+    open_lock = tracked("09:00", "09:10", "locked", "open")
+    assert status(events, [tracked("08:02", "09:00"), open_lock]).session_locked
+    closed_lock = tracked("09:00", "09:10", "locked")
+    assert not status(events, [closed_lock]).session_locked
+    assert not status(events, [tracked("09:00", "09:10", status="open")]).session_locked

@@ -511,3 +511,35 @@ def test_close_while_suspended(events):
     events.run(range(0, 10))
     events.send("suspend", 10)
     assert events.finish(100) == [(CHROME, "active", 0, 10), (None, "passive", 10, 100)]
+
+
+# Sites
+
+
+def test_change_of_site_starts_a_new_interval():
+    tracker = IntervalTracker(1, 60)
+    closed = []
+    for second, site in enumerate(["YouTube", "YouTube", "X", None, None]):
+        closed += tracker.observe(at(second), 1000.0 + second, CHROME, 0, site)
+    closed += tracker.close(at(5), 1005.0)
+    assert [(i.site, i.duration_seconds) for i in closed] == [
+        ("YouTube", 2),
+        ("X", 1),
+        (None, 2),
+    ]
+    assert {i.process_name for i in closed} == {CHROME}
+
+
+def test_open_interval_has_its_site():
+    tracker = IntervalTracker(1, 60)
+    tracker.observe(at(0), 1000.0, CHROME, 0, "X")
+    tracker.observe(at(1), 1001.0, CHROME, 0, "X")
+    assert tracker.open_interval.site == "X"
+
+
+def test_idle_time_keeps_the_site():
+    tracker = IntervalTracker(1, 60)
+    tracker.observe(at(0), 1000.0, CHROME, 0, "YouTube")
+    closed = tracker.observe(at(100), 1001.0, CHROME, 100, "YouTube")
+    closed += tracker.close(at(101), 1002.0)
+    assert [(i.activity_type, i.site) for i in closed] == [("idle", "YouTube")]

@@ -2,8 +2,9 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, tzinfo
+from typing import NamedTuple
 
 from app.analytics.categories import SYSTEM
 from app.analytics.usage import MIN_LISTED_SECONDS, SYSTEM_PROCESSES
@@ -13,6 +14,8 @@ from app.utils.time_utils import local_day_bounds
 ASLEEP = "asleep"  # Asleep or off.
 NO_RECORD = "none"
 STATES = (ACTIVE, IDLE, LOCKED, ASLEEP, NO_RECORD)
+# A shorter time without a record between two records is drawn as part of the one before.
+STRIP_GAP_SECONDS = 120
 
 # Passed on the way from one application to another. explorer.exe is also the taskbar and
 # the desktop. It is skipped only here: as File Explorer it is a normal application.
@@ -31,14 +34,54 @@ class StateRun:
 
 
 @dataclass(frozen=True)
-class PeriodUsage:
-    """Active time of a period. Applications, system and short time add up to the categories."""
+class StripBlock:
+    """A block as it is drawn: one state, possibly with short parts of others inside.
 
-    categories: dict[str, float]  # Longest first. Every application counts in its category.
-    applications: list[tuple[str, str, float]]  # (process, category, seconds), longest first.
+    parts: (state, seconds) of everything in the block, longest first.
+    """
+
+    state: str
+    start: datetime
+    end: datetime
+    parts: tuple[tuple[str, float], ...]
+
+    @property
+    def seconds(self) -> float:
+        return (self.end - self.start).total_seconds()
+
+
+class UsageRow(NamedTuple):
+    """A known site of a browser, or a process. A browser's own row (site None) has only
+    the time of its pages without a known site."""
+
+    process: str
+    site: str | None
+    category: str
+    seconds: float
+
+
+@dataclass(frozen=True)
+class PeriodUsage:
+    """Active time of a period. Rows, system and short time add up to the categories.
+
+    A known site counts in its own category, the rest of a browser in the browser's.
+    """
+
+    categories: dict[str, float]  # Longest first.
+    applications: list[UsageRow]  # Sites and processes together, longest first.
     system_seconds: float
-    short_count: int  # Applications below MIN_LISTED_SECONDS.
-    short_seconds: float
+    # Sites and processes below MIN_LISTED_SECONDS, longest first.
+    short_applications: list[UsageRow] = field(default_factory=list)
+    # Processes with at least one known site in the period.
+    site_processes: frozenset[str] = frozenset()
+
+    @property
+    def short_count(self) -> int:
+        return len(self.short_applications)
+
+    @property
+    def short_seconds(self) -> float:
+        return sum(row.seconds for row in self.short_applications)
 
 
 def week_days(day: date) -> list[date]:
@@ -50,7 +93,7 @@ def week_days(day: date) -> list[date]:
 def hourly_categories(
     intervals: Iterable[Interval],
     day: date,
-    category_of: Callable[[str], str],
+    category_of: Callable[..., str],
     tz: tzinfo | None = None,
 ) -> list[dict[str, float]]:
     """Active seconds by category for each hour of the local clock.
@@ -59,7 +102,7 @@ def hourly_categories(
     """
     hours = [Counter() for _ in range(24)]
     for interval, start, end in _active(intervals, *local_day_bounds(day, tz)):
-        category = category_of(interval.process_name)
+        category = category_of(interval.process_name, interval.site)
         while start < end:
             local = start.astimezone(tz)
             passed = timedelta(
@@ -110,6 +153,56 @@ def day_states(
     return runs
 
 
+def strip_blocks(runs: list[StateRun], min_seconds: float) -> list[StripBlock]:
+    """Simplify the states of a strip for drawing. The totals of the states do not change.
+
+    Neighbours with the same state become one block. A time without a record shorter than
+    STRIP_GAP_SECONDS between two records joins the block before it. A block shorter than
+    min_seconds, which would be too narrow to see, joins its longer neighbour.
+    """
+    blocks: list[tuple[str, datetime, datetime, Counter]] = []
+    for run in runs:
+        if run.start >= run.end:
+            continue
+        blocks.append((run.state, run.start, run.end, Counter({run.state: run.seconds})))
+    blocks = _join_same(blocks)
+
+    for index in range(1, len(blocks) - 1):
+        state, start, end, parts = blocks[index]
+        if state == NO_RECORD and (end - start).total_seconds() < STRIP_GAP_SECONDS:
+            before = blocks[index - 1]
+            blocks[index] = (before[0], start, end, parts)
+    blocks = _join_same(blocks)
+
+    while len(blocks) > 1:
+        lengths = [(end - start).total_seconds() for _, start, end, _ in blocks]
+        shortest = min(range(len(blocks)), key=lengths.__getitem__)
+        if lengths[shortest] >= min_seconds:
+            break
+        neighbours = [i for i in (shortest - 1, shortest + 1) if 0 <= i < len(blocks)]
+        into = max(neighbours, key=lengths.__getitem__)
+        first, last = sorted((shortest, into))
+        parts = blocks[first][3] + blocks[last][3]
+        joined = (blocks[into][0], blocks[first][1], blocks[last][2], parts)
+        blocks[first : last + 1] = [joined]
+        blocks = _join_same(blocks)
+
+    return [
+        StripBlock(state, start, end, tuple(sorted(parts.items(), key=lambda item: -item[1])))
+        for state, start, end, parts in blocks
+    ]
+
+
+def _join_same(blocks: list) -> list:
+    joined = []
+    for block in blocks:
+        if joined and joined[-1][0] == block[0]:
+            state, start, _, parts = joined.pop()
+            block = (state, start, block[2], parts + block[3])
+        joined.append(block)
+    return joined
+
+
 def app_switches(intervals: Iterable[Interval], start_utc: datetime, end_utc: datetime) -> int:
     """How often another application became active. Windows shell processes do not count."""
     count, last = 0, None
@@ -126,25 +219,27 @@ def period_usage(
     intervals: Iterable[Interval],
     start_utc: datetime,
     end_utc: datetime,
-    category_of: Callable[[str], str],
+    category_of: Callable[..., str],
 ) -> PeriodUsage:
-    processes = Counter()
+    by_row, categories = Counter(), Counter()
     for interval, start, end in _active(intervals, start_utc, end_utc):
-        processes[interval.process_name] += (end - start).total_seconds()
+        seconds = (end - start).total_seconds()
+        by_row[(interval.process_name, interval.site)] += seconds
+        categories[category_of(interval.process_name, interval.site)] += seconds
 
-    categories = Counter()
     applications, system, short = [], 0.0, []
-    for process, seconds in processes.most_common():
-        category = category_of(process)
-        categories[category] += seconds
-        if category == SYSTEM:
+    for (process, site), seconds in by_row.most_common():
+        if category_of(process) == SYSTEM:
             system += seconds
-        elif seconds < MIN_LISTED_SECONDS:
-            short.append(seconds)
-        else:
-            applications.append((process, category, seconds))
+            continue
+        row = UsageRow(process, site, category_of(process, site), seconds)
+        (short if seconds < MIN_LISTED_SECONDS else applications).append(row)
     return PeriodUsage(
-        dict(categories.most_common()), applications, system, len(short), sum(short)
+        dict(categories.most_common()),
+        applications,
+        system,
+        short,
+        frozenset(process for process, site in by_row if site is not None),
     )
 
 

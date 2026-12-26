@@ -39,7 +39,7 @@ def test_applications_are_summed_and_sorted_descending():
         interval(100, 300, "Code.exe"),
         interval(400, 150),
     )
-    assert summary.applications == [("Code.exe", 300), ("chrome.exe", 250)]
+    assert summary.applications == [("Code.exe", None, 300), ("chrome.exe", None, 250)]
     assert summary.active_seconds == 550
 
 
@@ -50,7 +50,7 @@ def test_idle_passive_and_locked_are_not_added_to_active_time():
         interval(1100, 5000, None, "passive"),
         interval(6100, 700, None, "locked"),
     )
-    assert summary.applications == [("chrome.exe", 100)]
+    assert summary.applications == [("chrome.exe", None, 100)]
     assert summary.active_seconds == 100
     assert summary.idle_seconds == 1000
     assert summary.passive_seconds == 5000
@@ -103,7 +103,7 @@ def test_applications_under_one_minute_are_other():
         interval(300, 30, "twice.exe"),
         interval(400, 31, "twice.exe"),
     )
-    assert summary.applications == [("twice.exe", 61), ("exact.exe", 60)]
+    assert summary.applications == [("twice.exe", None, 61), ("exact.exe", None, 60)]
     assert summary.other_seconds == pytest.approx(64.9)
     assert summary.active_seconds == pytest.approx(185.9)
 

@@ -9,8 +9,26 @@ from app.analytics.usage import SYSTEM_PROCESSES
 
 OTHER = "Other"
 SYSTEM = "System"
-# The order is fixed, because each category keeps its colour and place in every chart.
-CATEGORIES = ("Development", "Browser", "Chat and AI", "Media", OTHER, SYSTEM)
+SOCIAL_MEDIA = "Social media"
+# The order is fixed, because each category keeps its place in every chart. Its colour
+# belongs to the name, not to the place: see charts.CATEGORY_COLORS.
+CATEGORIES = (
+    "Development",
+    "Browser",
+    "AI",
+    "Meeting",
+    SOCIAL_MEDIA,
+    "Music",
+    OTHER,
+    SYSTEM,
+)
+# Names of earlier versions that files may still use. They are accepted without a warning.
+OLD_NAMES = {"Chat and AI": "AI"}
+
+
+def current_name(category: object) -> object:
+    """The category under its current name. Anything else is returned unchanged."""
+    return OLD_NAMES.get(category, category) if isinstance(category, str) else category
 
 _SYSTEM_CATEGORIES = {name.lower(): SYSTEM for name in SYSTEM_PROCESSES}
 
@@ -42,12 +60,16 @@ class CategoryProblem:
 
 @dataclass(frozen=True)
 class CategoryMap:
-    """The keys are process names in lower case."""
+    """The keys are process names in lower case. site_categories: site name to category."""
 
     categories: dict[str, str] = field(default_factory=dict)
     names: dict[str, str] = field(default_factory=dict)
+    site_categories: dict[str, str] = field(default_factory=dict)
 
-    def category_of(self, process: str) -> str:
+    def category_of(self, process: str, site: str | None = None) -> str:
+        """A known site decides the category. Without one, the process does."""
+        if site is not None and site in self.site_categories:
+            return self.site_categories[site]
         key = process.lower()
         return self.categories.get(key) or _SYSTEM_CATEGORIES.get(key, OTHER)
 
@@ -88,6 +110,7 @@ def parse_categories(raw: object) -> CategoryMap:
 
     categories: dict[str, str] = {}
     for category, processes in _section(raw, "categories").items():
+        category = current_name(category)
         if category not in CATEGORIES:
             raise CategoryError(
                 "unknown_category", category=category, allowed=", ".join(CATEGORIES)

@@ -6,6 +6,7 @@ from html import escape
 import streamlit as st
 
 from app.analytics.activity import (
+    UsageRow,
     app_switches,
     hourly_categories,
     period_usage,
@@ -199,12 +200,21 @@ def _usage_cards(
         show(context, f'<p class="stt-muted">{escape(locale.text("no_active"))}</p>')
         return
 
-    rows = [
-        (process, mapping.name_of(process), category, seconds)
-        for process, category, seconds in usage.applications
-    ]
+    def row(item: UsageRow) -> components.Row:
+        """A site is named with its browser below it, as an application with its process."""
+        browser = mapping.name_of(item.process)
+        if item.site:
+            return (item.site, browser, item.category, item.seconds)
+        detail = item.process
+        if item.process in usage.site_processes:
+            detail += f" · {locale.text('other_sites')}"
+        return (browser, detail, item.category, item.seconds)
+
     table = components.app_table(
-        rows, usage.system_seconds, usage.short_count, usage.short_seconds, locale
+        [row(item) for item in usage.applications],
+        usage.system_seconds,
+        [row(item) for item in usage.short_applications],
+        locale,
     )
     with st.container(key="pair", horizontal=True):
         chart_card(

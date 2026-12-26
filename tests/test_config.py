@@ -117,3 +117,37 @@ def test_shipped_config_keeps_data_outside_the_project():
     assert config.dashboard_host == "127.0.0.1"
     for directory in (config.data_dir, config.log_dir):
         assert not directory.is_relative_to(PROJECT_ROOT)
+
+
+def test_browsers_and_import_interval_have_defaults(settings, load):
+    config = load(settings)
+    assert config.browsers == ("chrome.exe", "msedge.exe")
+    assert config.event_import_interval_minutes == 15
+
+
+def test_browsers_and_import_interval_can_be_set(settings, load):
+    settings["tracker"]["browsers"] = ["Chrome.exe", "brave.exe"]
+    settings["tracker"]["event_import_interval_minutes"] = 5
+    config = load(settings)
+    assert config.browsers == ("chrome.exe", "brave.exe")
+    assert config.event_import_interval_minutes == 5
+
+
+@pytest.mark.parametrize("value", ["chrome.exe", [1], [""], {}])
+def test_invalid_browsers(settings, load, value):
+    settings["tracker"]["browsers"] = value
+    with pytest.raises(ConfigError, match="tracker.browsers"):
+        load(settings)
+
+
+@pytest.mark.parametrize("value", [0, -1, "15", True])
+def test_invalid_import_interval(settings, load, value):
+    settings["tracker"]["event_import_interval_minutes"] = value
+    with pytest.raises(ConfigError, match="event_import_interval_minutes"):
+        load(settings)
+
+
+def test_project_config_sets_browsers_and_interval():
+    config = load_config(PROJECT_ROOT / "config.yaml")
+    assert config.browsers == ("chrome.exe", "msedge.exe")
+    assert config.event_import_interval_minutes == 15

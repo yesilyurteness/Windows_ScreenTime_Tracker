@@ -4,11 +4,14 @@ import logging
 import time
 from collections.abc import Callable
 
+from app.analytics.sites import DEFAULT_SITES_PATH, SITES_FILE_NAME, SiteMap, load_sites
 from app.database import repository
 from app.database.connection import DATABASE_ERRORS, database_error_text, open_database
 from app.tracker.audio import is_process_audible
+from app.tracker.browser import BrowserSites
 from app.tracker.event_log import import_events
-from app.tracker.foreground import get_foreground_process_name
+from app.tracker.event_scheduler import EventImportScheduler
+from app.tracker.foreground import get_foreground_window
 from app.tracker.idle_detector import effective_idle_seconds, get_idle_seconds
 from app.tracker.intervals import Interval, IntervalTracker
 from app.tracker.recorder import IntervalRecorder
@@ -58,9 +61,12 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
 
     tracker = IntervalTracker(config.poll_interval_seconds, config.idle_threshold_seconds)
     recorder = IntervalRecorder(database, config.checkpoint_interval_seconds)
+    browser = BrowserSites(load_site_map(config.data_dir), config.browsers)
+    scheduler = EventImportScheduler(config.data_dir, config.event_import_interval_minutes * 60)
     logger.info("Tracker started, stop it with Ctrl+C or run.py --stop")
     monitor = SystemMonitor()
     monitor.start()
+    scheduler.start()
     last_audible: float | None = None
     stop: SystemEvent | None = None
     events: list[SystemEvent] = []
@@ -83,16 +89,17 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
                 break
 
             now_monotonic = time.monotonic()
-            process_name, idle_seconds = None, 0.0
+            process_name, idle_seconds, site = None, 0.0, None
             if not tracker.is_locked:
-                process_name = get_foreground_process_name()
+                hwnd, process_name = get_foreground_window()
+                site = browser.site_of(hwnd, process_name)
                 # Checked every time. Skipping checks would miss the moment the sound ends.
                 if is_process_audible(process_name):
                     last_audible = now_monotonic
                 idle_seconds = effective_idle_seconds(
                     get_idle_seconds(), now_monotonic, last_audible
                 )
-            closed = tracker.observe(utc_now(), now_monotonic, process_name, idle_seconds)
+            closed = tracker.observe(utc_now(), now_monotonic, process_name, idle_seconds, site)
             _log_intervals(closed)
             recorder.record(closed, tracker.open_interval, now_monotonic)
             events = monitor.wait(config.poll_interval_seconds)
@@ -117,9 +124,19 @@ def run_tracker(config: Config, stop_requested: Callable[[], bool] = lambda: Fal
         logger.exception("The last interval(s) could not be saved")
         exit_code = 1
     finally:
+        scheduler.stop()
         database.dispose()
         monitor.stop()
     return exit_code
+
+
+def load_site_map(data_dir) -> SiteMap:
+    """The default sites and the user's. A file with an error is skipped with a warning."""
+    user_file = data_dir / SITES_FILE_NAME
+    sites, problems = load_sites(DEFAULT_SITES_PATH, user_file if user_file.exists() else None)
+    for problem in problems:
+        logger.warning("Site file ignored: %s", problem)
+    return sites
 
 
 def run_probe() -> int:
@@ -131,7 +148,7 @@ def run_probe() -> int:
     monitor.start()
     try:
         while True:
-            process_name = get_foreground_process_name()
+            _, process_name = get_foreground_window()
             print(
                 f"process_name={process_name} idle_seconds={get_idle_seconds():.1f} "
                 f"audible={is_process_audible(process_name)}",
@@ -189,7 +206,10 @@ def format_event(event: SystemEvent) -> str:
 
 
 def format_interval(interval: Interval) -> str:
-    """One line with local start and end times. Passive and locked ones have no process."""
+    """One line with local start and end times. Passive and locked ones have no process.
+
+    The site is not written: the log must not become a browsing history.
+    """
     start = interval.start_time_utc.astimezone()
     end = interval.end_time_utc.astimezone()
     return (

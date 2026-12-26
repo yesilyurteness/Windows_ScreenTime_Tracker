@@ -10,12 +10,14 @@ import streamlit as st
 from app.analytics.activity import StateRun, day_states, week_days
 from app.analytics.sessions import History, off_periods
 from app.analytics.usage import summarize_day
-from app.dashboard import charts, components
+from app.dashboard import charts, components, data
 from app.dashboard.data import Context
+from app.database.connection import DATABASE_ERRORS
 from app.tracker.intervals import OPEN, Interval
 from app.utils.time_utils import local_day_bounds, utc_now
 
 STATUS_COMMAND = r".venv\Scripts\python run.py --status"
+RESTART_COMMAND = r"scripts\stop_tracker.ps1; scripts\start_tracker.ps1"
 
 _DAY = "viewed_day"  # Shared by the pages with a date, and survives a visit to another page.
 
@@ -82,6 +84,16 @@ def problems(context: Context) -> None:
     if context.category_problems:
         details = "\n".join(map(locale.problem, context.category_problems))
         show(context, components.banner(locale.text("categories_error"), details))
+    if context.site_problems:
+        details = "\n".join(map(locale.problem, context.site_problems))
+        show(context, components.banner(locale.text("sites_error"), details))
+    try:
+        outdated = data.schema_outdated(str(context.config.data_dir))
+    except DATABASE_ERRORS:
+        outdated = False  # The page shows the error.
+    if outdated:
+        body = locale.text("outdated_body")
+        show(context, components.banner(locale.text("outdated_title"), body, RESTART_COMMAND))
 
 
 def empty(context: Context, key: str, is_current: bool) -> None:
@@ -141,7 +153,7 @@ def strip_card(
 
     def chart() -> str:
         html = hint(context, "hint_block") + charts.state_strip(runs, start, end, locale)
-        html += charts.strip_legend(runs, locale)
+        html += charts.strip_legend(runs, start, end, locale)
         if estimated:
             text = escape(locale.text("estimated", count=estimated))
             html += f'<div class="stt-note">{text}</div>'

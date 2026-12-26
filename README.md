@@ -2,7 +2,7 @@
 
 A local-first screen time tracker for Windows 11 that measures active and idle time per application and keeps all data on your computer.
 
-**Status: v1.0 is complete. The tracker starts at sign-in, records active, idle and locked time per application together with sleep and shutdown events, and restarts after a crash. A local dashboard and CLI reports show the results.**
+**Status: v1.1 is complete. The tracker starts at sign-in, records active, idle and locked time per application together with sleep and shutdown events, recognizes a few well-known websites in browsers, and restarts after a crash. A local dashboard and CLI reports show the results.**
 
 ## Overview
 
@@ -34,6 +34,7 @@ flowchart LR
 ```
 
 - **Application tracking:** Once per second, the tracker finds the foreground window, gets its process ID and looks up the process name. For Microsoft Store (UWP) applications, it looks inside the shared frame window to find the real process.
+- **Sites in browsers:** If the foreground window belongs to a browser (Chrome and Edge by default), its title is compared in memory with the patterns in `config/sites.yaml`. Only the name of a matching site, such as `YouTube`, is stored with the interval. The title itself is never stored, logged or shown. A change of site in the same browser starts a new interval, but it is not an app switch. See [Sites in browsers](#sites-in-browsers).
 - **Active/idle detection:** Active means recent keyboard or mouse input, or audio output from the foreground app (even if the system volume is muted). `GetLastInputInfo` returns the time of the last input, not its content. For audio, only the current output level of each application is read, and applications are matched by process name. After 60 seconds without either, the state becomes idle, and the active interval is closed at the moment of the last input or sound, whichever is later. Sound from background applications does not count. Idle time never counts as active application use.
 - **Interval recording:** The current state is kept in memory. When the application or the active/idle state changes, the open interval is closed and a new one starts.
 - **Storage and checkpoints:** Every interval is written to SQLite as soon as it starts, with the status `open`. Its end time is updated every 60 seconds, and the final values are written when it closes (`closed`). Times are stored in UTC.
@@ -44,7 +45,7 @@ flowchart LR
 - **Sleep:** The open interval ends when Windows announces sleep, and the time until waking is passive. If the computer was locked before, it is locked again after waking until you unlock it.
 - **Shutdown and logoff:** When Windows ends the session, or the console window of a manually started tracker is closed, the open interval is saved as `closed` and the tracker exits by itself.
 - **Start in a locked session:** If the computer is already locked when the tracker starts, it starts with a locked interval. If Windows does not report the lock state, the tracker waits for the next lock event.
-- **Event Log import:** The tracker only sees events while it runs. At each start it therefore imports computer starts and stops, sleep, wake-ups and your sign-ins and sign-outs from the Windows System log. It reads the last 30 days, or back to the last imported event if that is older. Events that are already stored are skipped, even if two commands import at the same time. If the import fails, the error is logged and tracking continues.
+- **Event Log import:** The tracker only sees events while it runs. At each start it therefore imports computer starts and stops, sleep, wake-ups and your sign-ins and sign-outs from the Windows System log. It reads the last 30 days, or back to the last imported event if that is older. While it runs, it imports again every 15 minutes (`tracker.event_import_interval_minutes`), from one hour before the last successful import. This runs in its own thread, so the checks every second do not wait for it. Events that are already stored are skipped, even if two commands import at the same time. If an import fails, the error is logged and tracking continues; the next one tries again.
 - **Computer runs, user sessions and tracking:** These are three different things. A run lasts from a computer start to its stop, a session from sign-in to sign-out, and the tracker can cover all or part of a session. Runs and sessions are calculated from the stored events when a report is printed. They have no table of their own.
 - **Fast Startup:** With Fast Startup, "Shut down" signs you out and hibernates Windows instead of ending it completely. Reports show this as `power off (fast startup)`, not as sleep.
 - **Autostart:** A per-user Task Scheduler task starts a small supervisor without a window when you sign in. The supervisor starts the tracker. The dashboard does not start automatically.
@@ -60,7 +61,11 @@ flowchart LR
 | Time intervals | Screenshots or screen video |
 | Active/idle/locked state | URLs or window titles |
 | Session and system events | File contents |
-| | Audio content or media titles |
+| Name of a known website in a browser (from `sites.yaml`) | Audio content or media titles |
+| | Any site in an Incognito or InPrivate window |
+
+- Browser window titles are read once per second to find a known site. They stay in memory for that comparison and are never written to the database, the log or the screen. If no site matches, nothing about the page is stored. A page you visit is therefore only known by a site name you or the defaults listed.
+- In an Incognito or InPrivate window no site is stored. Such a window has the same title as a normal one, so it is recognized through Windows UI Automation by its "Incognito" button (see [limitations](#known-limitations)). If that check fails, the window counts as private.
 
 - From the Windows Event Log, only these values are stored: event type, time, record number, provider with its event ID, and a fixed short text such as `restart` or `power off`. User names, account IDs (SIDs), the computer name and process paths in the log are not stored. Your own SID is compared in memory to leave out the sign-ins of other accounts.
 - Only the System log is read, never the Security log.
@@ -139,6 +144,15 @@ With v1.0:
 - The dashboard shows daily and longer-period reports.
 - No sensitive content is collected and no data leaves the computer.
 
+### v1.1 — Feedback from daily use (✅ done)
+
+- Simpler state strips: same states joined, short gaps and very narrow blocks folded in (the totals stay exact); the legend names only the drawn states
+- The current session in the menu
+- Known websites in Chrome and Edge as rows of their own in the most used list
+- "Other (N)" opens to list the apps and sites under one minute
+- Event Log import every 15 minutes while the tracker runs
+- New categories Meeting, Social media and Music; "Chat and AI" is now "AI"; Media was removed
+
 ### v1.x — Advanced features (🔲 planned)
 
 - CSV export
@@ -153,12 +167,12 @@ Modules without a working implementation yet are placeholders. The design of the
 ```text
 windows-screen-time-tracker/
 ├── app/
-│   ├── tracker/        # Tracking loop, supervisor, foreground, idle, audio, system events, Event Log
+│   ├── tracker/        # Tracking loop, supervisor, foreground, browser sites, idle, audio, system events, Event Log
 │   ├── database/       # Connection, models, repository, migrations
-│   ├── analytics/      # Usage, activity, category, session and report calculations
+│   ├── analytics/      # Usage, activity, category, site, session and report calculations
 │   ├── dashboard/      # Dashboard server, pages, charts, texts and font
 │   └── utils/          # Configuration, logging, startup check, autostart status, time helpers
-├── config/             # Default application categories and names
+├── config/             # Default application categories, names and websites
 ├── docs/               # Dashboard design
 ├── scripts/            # PowerShell start, autostart and shortcut scripts
 ├── tests/              # pytest tests
@@ -242,7 +256,11 @@ Good to know:
 - "App switches" counts changes between applications in active use. Windows shell processes and File Explorer are skipped, because they appear briefly while you switch.
 - The daily average covers days with a record, but not today, because the day is not over. The change against the previous period is only shown if at least half of its days have a record.
 - "Tracked" is the part of your signed-in time that the tracker covered, as in `--sessions`. Time before the first record ever does not count. `≤` means that the signed-in time is only known as a minimum.
-- "Other apps" in the list of most used applications combines those with less than one minute. In the charts they keep their own category. The category "Other" is for applications without a category.
+- In the list of most used applications, each known site is a row of its own with its category, sorted with the applications by time. The browser's name is below the site's name. The browser's own row, for example "Google Chrome · chrome.exe · other sites", keeps only the time on pages without a known site, in the category Browser.
+- "Other (N)", the last row, combines the applications and sites with less than one minute. It is the only row that opens: open it to see them with their category and time. In the charts they keep their own category. The category "Other" is for applications without a category.
+- The menu shows "Signed in" (or "Locked" while the screen is locked) and below it when the session started and for how long, for example "Started 13:10 · 2h 58m", taken from the same history as the System history page. The lines are left out while the start is unknown. When the computer was started is on the System history page.
+- The state strips are simplified for drawing: blocks with the same state are joined, a gap of less than 2 minutes between two records is drawn as part of the block before, and blocks too narrow to see are added to their longer neighbour. Point at such a block to see the states it contains. The legend names only the states that are drawn as at least one block, with their exact totals. States that were only folded into other blocks are named in one line below it, for example "Short periods merged into blocks: Idle 6m, Locked <1m". "Show as table" keeps the exact values.
+- After an update, until the tracker is restarted, the dashboard reads the older database and shows a note with the restart commands.
 
 **Categories and names**
 
@@ -256,7 +274,27 @@ names:
   example.exe: Example
 ```
 
-The categories are fixed: Development, Browser, Chat and AI, Media, Other and System. Reload the page after a change. If the file has an error, the page shows it and uses the defaults.
+The categories are fixed: Development, Browser, AI, Meeting, Social media, Music, Other and System. The old name "Chat and AI" is still accepted and means AI. By default, AI holds Claude and ChatGPT, Meeting holds Slack, Microsoft Teams (new and classic) and Zoom, Social media holds WhatsApp, Telegram and Discord, and Music holds Spotify. Everything else is Other. The category Media of earlier versions was removed: its applications, such as VLC, Photos and Steam, are now Other, and a file that still uses it gets the warning for an unknown category. Categories are applied when the page is shown, so a change also applies to days recorded earlier. Reload the page after a change. If the file has an error, the page shows it and uses the defaults.
+
+### Sites in browsers
+
+The default sites are in `config/sites.yaml`: YouTube, X, LinkedIn, Instagram, Facebook, Reddit and TikTok (Social media), ChatGPT, Gemini and Claude (AI), the Spotify Web Player (Music) and Netflix (Other). Every other page stays "Browser" without a site. To add sites or change one, create `sites.yaml` in the [data folder](#configuration--data-location). A site there replaces the default one with the same name:
+
+```yaml
+sites:
+  Wikipedia:
+    category: Other
+    titles: ["- Wikipedia"]
+  YouTube:
+    category: Music
+    titles: ["- YouTube"]
+```
+
+- A title pattern that begins with a separator (`- | / • · – — :`), such as `- YouTube`, matches a page title that ends with it, and the page title `YouTube` alone. A pattern that ends with a separator, such as `Spotify -`, matches a page title that begins with it, and `Spotify` alone. Any other pattern matches only the whole page title. Case does not matter.
+- The browser's name at the end of the window title and a count of unread items at the start, such as `(3) `, are removed first. For Edge, the profile name before its own name is skipped as well.
+- The category must be one of the fixed categories.
+- The tracker reads the file when it starts, so restart it after a change. The dashboard reads it for the categories of the sites. If the file has an error, the tracker logs it, the page shows it, and both use the defaults.
+- Which browsers are checked is set in `config.yaml` (`tracker.browsers`).
 
 If the dashboard does not open, look at `dashboard.log` in the log folder.
 
@@ -296,16 +334,18 @@ Passive  1 h 5 min
 Locked   12 min
 
 Active time by application
-Code.exe    2 h 1 min
-chrome.exe  58 min
-System      5 min
-Other       1 min
+Code.exe                  2 h 1 min
+YouTube (chrome.exe)      31 min
+chrome.exe (other sites)  27 min
+System                    5 min
+Other                     1 min
 
 1 interval(s) estimated after an unexpected stop
 ```
 
 - Days start at local midnight. An interval that crosses midnight is split between the two days.
 - The application table contains active time only, never idle, passive or locked time.
+- Each known site is a row of its own, with its browser in brackets. "(other sites)" is the rest of the browser's time.
 - "System" combines Windows shell processes, such as the Start menu and search, with applications that could not be identified.
 - Days recorded before v0.2 have no locked time. There, the lock screen counts as the application `LockApp.exe` under "System".
 - "Other" combines applications with less than one minute of active time that day.
@@ -376,20 +416,24 @@ To check the raw measurements, print the foreground process name, the time since
 
 ## Configuration & data location
 
-Settings are in `config.yaml`. All of them are required.
+Settings are in `config.yaml`. All of them are required, except the two marked optional.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `tracker.poll_interval_seconds` | `1` | Time between checks |
 | `tracker.idle_threshold_seconds` | `60` | Time without input or foreground audio before the state becomes idle |
 | `tracker.checkpoint_interval_seconds` | `60` | Time between updates of the open interval in the database |
+| `tracker.event_import_interval_minutes` | `15` | Optional. Time between Event Log imports while the tracker runs |
+| `tracker.browsers` | `chrome.exe`, `msedge.exe` | Optional. Browsers whose window title is compared with `sites.yaml` |
 | `dashboard.host` | `127.0.0.1` | Dashboard address, loopback only |
 | `paths.data_dir` | `%LOCALAPPDATA%\ScreenTimeTracker\data` | Database folder |
 | `paths.log_dir` | `%LOCALAPPDATA%\ScreenTimeTracker\logs` | Log folder |
 
 Paths must be absolute. Environment variables are expanded.
 
-Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The dashboard keeps your categories in `categories.yaml` and its language and theme in `dashboard.json` in the same folder. The tracker writes `tracker.log`, the supervisor `supervisor.log` and the dashboard `dashboard.log`. Each rotates at about 1 MB, and three old files of each are kept.
+Data and logs are kept outside the project folder. Usage intervals (`usage_intervals`) and system events (`system_events`) are stored in `screen_time.db` in the database folder. While the database is in use, SQLite keeps two more files next to it, `screen_time.db-wal` and `screen_time.db-shm`. The dashboard keeps your categories in `categories.yaml` and its language and theme in `dashboard.json` in the same folder. Your own sites go into `sites.yaml` there. The tracker writes `tracker.log`, the supervisor `supervisor.log` and the dashboard `dashboard.log`. Each rotates at about 1 MB, and three old files of each are kept.
+
+The first start of v1.1, including `--summary`, adds the column `site` to the intervals. Older rows keep it empty. A backup named `screen_time.v2-backup.db` is created next to the database first; if that file already exists, the new backup gets the UTC time in its name. To go back to v1.0, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`. Intervals recorded since the update are then lost.
 
 The first start of v0.2, including `--summary`, updates an existing database to the new format. All records are kept, and a backup named `screen_time.db.v1-<UTC time>.bak` is created next to the database first. The backup is never deleted automatically. v0.1.1 cannot open an updated database. To go back, stop the tracker, delete `screen_time.db`, `screen_time.db-wal` and `screen_time.db-shm`, and rename the backup to `screen_time.db`.
 
@@ -441,3 +485,7 @@ These follow from the design of the current version.
 - The look of the dashboard depends on internal names of Streamlit and must be checked after an update. `requirements-lock.txt` keeps the tested version.
 - If you move the project folder, run `install_dashboard_shortcut.ps1` again.
 - Windows may not report every event during a crash or power loss. Uncertain end times are marked as such, not shown as exact.
+- Sites are recognized by the page title only. A page whose title happens to end like a known site is counted as that site, and a site page whose title does not (for example a ChatGPT chat whose tab shows only the chat name) counts as "other sites". The patterns of YouTube, X, LinkedIn, ChatGPT, Gemini and Claude were measured in Chrome on Windows 11, and Spotify's only while nothing played; the others follow the usual titles and are not verified. While the Spotify Web Player plays, its tab shows the song and the artist, so that time counts as "other sites". Edge was not tested.
+- Incognito windows were recognized in Chrome with a Turkish interface ("Gizli mod" button). The English names "Incognito" and Edge's "InPrivate" are expected but not verified, and other interface languages are not recognized: there, sites in private windows can be stored. The check uses UI Automation, which takes about 30 to 60 ms per window and is repeated at most once a minute; it can make the browser turn on its accessibility support.
+- A tab that is shown for less than a second may be missed, like an application. In a test, 17 of 19 tab changes were seen; the 2 missed ones were loading titles shown for under half a second.
+- Sites in a browser that is not in `tracker.browsers` are not recognized. Changing `sites.yaml` needs a tracker restart, and earlier intervals keep the site they were recorded with.

@@ -54,6 +54,8 @@ usage_intervals = Table(
     Column("duration_seconds", Float, nullable=False),
     Column("status", String, nullable=False),
     Column("created_at_utc", UtcDateTime, nullable=False, default=utc_now),
+    # Added in schema version 3. Older rows have none.
+    Column("site", String),
     CheckConstraint("activity_type IN ('active', 'idle', 'passive', 'locked')"),
     CheckConstraint("status IN ('open', 'closed', 'estimated')"),
     CheckConstraint("process_name IS NOT NULL OR activity_type IN ('passive', 'locked')"),

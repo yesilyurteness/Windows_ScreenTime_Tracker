@@ -6,7 +6,7 @@ one transaction.
 
 from datetime import datetime
 
-from sqlalchemy import Connection, CursorResult, delete, func, insert, select, update
+from sqlalchemy import Connection, CursorResult, delete, func, insert, null, select, update
 from sqlalchemy.dialects import sqlite
 
 from app.database.models import system_events, usage_intervals
@@ -110,7 +110,12 @@ def last_interval(connection: Connection) -> tuple[datetime, datetime, str] | No
 def read_intervals(
     connection: Connection, start_utc: datetime, end_utc: datetime
 ) -> list[Interval]:
-    """Return the intervals that overlap the window, in time order and not clipped."""
+    """Return the intervals that overlap the window, in time order and not clipped.
+
+    A database of schema version 2, which the dashboard may still read, has no site column.
+    Its intervals have no site.
+    """
+    site = _columns.site if has_site_column(connection) else null().label("site")
     query = (
         select(
             _columns.process_name,
@@ -118,11 +123,17 @@ def read_intervals(
             _columns.start_time_utc,
             _columns.end_time_utc,
             _columns.status,
+            site,
         )
         .where(_columns.end_time_utc > start_utc, _columns.start_time_utc < end_utc)
         .order_by(_columns.start_time_utc)
     )
     return [Interval(*row) for row in connection.execute(query)]
+
+
+def has_site_column(connection: Connection) -> bool:
+    columns = connection.exec_driver_sql("PRAGMA table_info(usage_intervals)")
+    return any(row[1] == "site" for row in columns)
 
 
 def _insert(connection: Connection, interval: Interval, end: datetime, status: str) -> int:
@@ -134,6 +145,7 @@ def _insert(connection: Connection, interval: Interval, end: datetime, status: s
             end_time_utc=end,
             duration_seconds=(end - interval.start_time_utc).total_seconds(),
             status=status,
+            site=interval.site,
         )
     )
     return result.inserted_primary_key.id

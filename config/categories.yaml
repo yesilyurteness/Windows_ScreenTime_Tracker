@@ -1,6 +1,9 @@
 # Default categories and display names of the dashboard.
 # Put your own entries in categories.yaml in the data folder. They win over these.
 # Process names are compared without case. Unknown processes belong to Other.
+# Categories: Development, Browser, AI, Meeting, Social media, Music, Other, System.
+# "Chat and AI" of v1.0 is still accepted and means AI.
+# Known websites in browsers get their category from sites.yaml.
 categories:
   Development:
     - Code.exe
@@ -22,22 +25,21 @@ categories:
     - opera.exe
     - brave.exe
     - vivaldi.exe
-  Chat and AI:
+  AI:
     - claude.exe
     - ChatGPT.exe
-    - Discord.exe
+  Meeting:
+    - slack.exe
+    - ms-teams.exe
+    - Teams.exe
+    - Zoom.exe
+  Social media:
     - WhatsApp.exe
     - WhatsApp.Root.exe
     - Telegram.exe
-    - Slack.exe
-    - ms-teams.exe
-    - Zoom.exe
-  Media:
+    - Discord.exe
+  Music:
     - Spotify.exe
-    - vlc.exe
-    - Microsoft.Media.Player.exe
-    - Photos.exe
-    - steam.exe
 names:
   Code.exe: Visual Studio Code
   devenv.exe: Visual Studio
@@ -58,7 +60,11 @@ names:
   vivaldi.exe: Vivaldi
   claude.exe: Claude
   WhatsApp.Root.exe: WhatsApp
+  Spotify.exe: Spotify
+  slack.exe: Slack
   ms-teams.exe: Microsoft Teams
+  Teams.exe: Microsoft Teams (classic)
+  Zoom.exe: Zoom
   vlc.exe: VLC
   Microsoft.Media.Player.exe: Media Player
   steam.exe: Steam

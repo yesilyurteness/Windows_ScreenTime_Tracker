@@ -7,7 +7,7 @@ from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
-from app.database.migrations import SCHEMA_VERSION, SchemaError, migrate
+from app.database.migrations import OLDEST_READABLE_VERSION, SCHEMA_VERSION, SchemaError, migrate
 
 DB_FILE_NAME = "screen_time.db"
 BUSY_TIMEOUT_MS = 5000
@@ -30,7 +30,8 @@ def open_database(data_dir: Path) -> Engine:
 def open_readonly(data_dir: Path) -> Engine:
     """Open an existing database for the dashboard. SQLite refuses every write.
 
-    An older database is not migrated here. The next start of the tracker does that.
+    An older database is not migrated here. The next start of the tracker does that. Until
+    then, version 2 is read as it is: its intervals have no site.
     """
     uri = (data_dir / DB_FILE_NAME).absolute().as_uri() + "?mode=ro"
 
@@ -42,12 +43,25 @@ def open_readonly(data_dir: Path) -> Engine:
     engine = create_engine("sqlite://", creator=connect, poolclass=NullPool, hide_parameters=True)
     with engine.connect() as connection:
         version = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
-    if version != SCHEMA_VERSION:
+    if not OLDEST_READABLE_VERSION <= version <= SCHEMA_VERSION:
         raise SchemaError(
             f"Database schema version {version} does not match this version of the application "
             f"({SCHEMA_VERSION}). Start the tracker once to update an older database"
         )
     return engine
+
+
+def readonly_schema_version(data_dir: Path) -> int | None:
+    """The schema version of an existing database, or None if there is no database yet."""
+    path = data_dir / DB_FILE_NAME
+    if not path.exists():
+        return None
+    engine = open_readonly(data_dir)
+    try:
+        with engine.connect() as connection:
+            return connection.exec_driver_sql("PRAGMA user_version").scalar_one()
+    finally:
+        engine.dispose()
 
 
 def database_error_text(error: Exception) -> str:

@@ -38,12 +38,16 @@ class DaySummary:
     idle_seconds: float = 0
     passive_seconds: float = 0
     locked_seconds: float = 0
-    # (process name, active seconds), longest first. Contains neither system nor other time.
-    applications: list[tuple[str, float]] = field(default_factory=list)
+    # (process name, site, active seconds), longest first. A known site of a browser has a
+    # row of its own; the row of the browser (site None) has the rest of its time. Contains
+    # neither system nor other time.
+    applications: list[tuple[str, str | None, float]] = field(default_factory=list)
     system_seconds: float = 0
     other_seconds: float = 0
     estimated_count: int = 0
     open_count: int = 0
+    # Processes with at least one known site on the day.
+    site_processes: frozenset[str] = frozenset()
 
     @property
     def has_record(self) -> bool:
@@ -56,7 +60,7 @@ def summarize_day(
     intervals: Iterable[Interval], start_utc: datetime, end_utc: datetime
 ) -> DaySummary:
     """Sum the parts of the intervals that lie between start and end."""
-    by_activity, by_process, by_status = Counter(), Counter(), Counter()
+    by_activity, by_row, by_status = Counter(), Counter(), Counter()
     for interval in intervals:
         if interval.end_time_utc <= start_utc or interval.start_time_utc >= end_utc:
             continue
@@ -65,16 +69,16 @@ def summarize_day(
         by_activity[interval.activity_type] += seconds
         by_status[interval.status] += 1
         if interval.activity_type == ACTIVE:
-            by_process[interval.process_name] += seconds
+            by_row[(interval.process_name, interval.site)] += seconds
 
     applications, system, other = [], 0, 0
-    for name, seconds in by_process.most_common():
+    for (name, site), seconds in by_row.most_common():
         if name.lower() in _SYSTEM_NAMES:
             system += seconds
         elif seconds < MIN_LISTED_SECONDS:
             other += seconds
         else:
-            applications.append((name, seconds))
+            applications.append((name, site, seconds))
 
     return DaySummary(
         active_seconds=by_activity[ACTIVE],
@@ -86,4 +90,5 @@ def summarize_day(
         other_seconds=other,
         estimated_count=by_status[ESTIMATED],
         open_count=by_status[OPEN],
+        site_processes=frozenset(name for name, site in by_row if site is not None),
     )

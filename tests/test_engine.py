@@ -5,10 +5,12 @@ import pytest
 from sqlalchemy import select
 
 import run
+from app.analytics.activity import app_switches
 from app.database import repository
 from app.database.connection import open_database
 from app.database.models import system_events
 from app.tracker import audio, engine, system_monitor
+from app.tracker.browser import BrowserSites
 from app.tracker.intervals import Interval
 from app.tracker.system_monitor import SystemEvent, SystemMonitor
 from app.utils.config import Config
@@ -91,13 +93,36 @@ def script(monkeypatch, caplog):
                 seconds += timeout
                 return []
 
-        def process_name():
+        titles = {}
+
+        def foreground_window():
+            """A step is a process name, or a process name and the window title."""
             try:
-                return next(steps)
+                step = next(steps)
             except StopIteration:
                 raise stop from None
+            process, title = step if isinstance(step, tuple) else (step, "")
+            titles[1] = title
+            return 1, process
 
-        monkeypatch.setattr(engine, "get_foreground_process_name", process_name)
+        class FakeScheduler:
+            def __init__(self, *args):
+                pass
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        def browser_sites(sites, browsers):
+            return BrowserSites(
+                sites, browsers, is_private=lambda hwnd: False, read_title=titles.get
+            )
+
+        monkeypatch.setattr(engine, "get_foreground_window", foreground_window)
+        monkeypatch.setattr(engine, "BrowserSites", browser_sites)
+        monkeypatch.setattr(engine, "EventImportScheduler", FakeScheduler)
         monkeypatch.setattr(engine, "get_idle_seconds", lambda: idle(seconds))
         monkeypatch.setattr(engine, "is_process_audible", lambda name: audible(name, seconds))
         monkeypatch.setattr(engine, "utc_now", lambda: T0 + timedelta(seconds=seconds))
@@ -479,3 +504,81 @@ def test_lock_that_arrives_with_the_stop_signal_is_kept(script, config, stored_e
     answers = iter([False, False, True])
     assert engine.run_tracker(config, lambda: next(answers)) == 0
     assert [event[0] for event in stored_events()] == ["lock"]
+
+
+# Sites in browsers
+
+SECRET = "Letter to my doctor"
+
+
+def test_site_change_splits_and_the_title_is_never_stored(script, config, caplog, capsys):
+    script(
+        [
+            ("chrome.exe", f"{SECRET} - YouTube - Google Chrome"),
+            ("chrome.exe", f"{SECRET} - YouTube - Google Chrome"),
+            ("chrome.exe", f"{SECRET} / X - Google Chrome"),
+            ("chrome.exe", f"{SECRET} - Google Chrome"),
+            ("Code.exe", f"{SECRET} - Visual Studio Code"),
+        ]
+    )
+    assert engine.run_tracker(config) == 0
+    db = open_database(config.data_dir)
+    with db.connect() as connection:
+        found = repository.read_intervals(
+            connection, T0 - timedelta(days=1), T0 + timedelta(days=1)
+        )
+        dump = "\n".join(connection.connection.driver_connection.iterdump())
+    db.dispose()
+    assert [(i.process_name, i.site, i.duration_seconds) for i in found] == [
+        ("chrome.exe", "YouTube", 2),
+        ("chrome.exe", "X", 1),
+        ("chrome.exe", None, 1),
+        ("Code.exe", None, 1),
+    ]
+    assert SECRET not in dump
+    assert SECRET not in caplog.text and "YouTube" not in caplog.text
+    assert SECRET not in capsys.readouterr().out
+    assert app_switches(found, T0 - timedelta(days=1), T0 + timedelta(days=1)) == 1
+
+
+def test_sites_are_not_stored_for_other_processes(script, config):
+    script([("Code.exe", "Home / X - Google Chrome"), ("Code.exe", "Home / X - Google Chrome")])
+    assert engine.run_tracker(config) == 0
+    db = open_database(config.data_dir)
+    with db.connect() as connection:
+        (found,) = repository.read_intervals(
+            connection, T0 - timedelta(days=1), T0 + timedelta(days=1)
+        )
+    db.dispose()
+    assert found.site is None
+
+
+def test_user_site_file_is_used_and_a_broken_one_is_skipped(config, caplog):
+    config.data_dir.mkdir(parents=True)
+    (config.data_dir / "sites.yaml").write_text(
+        "sites:\n  Wiki:\n    category: Other\n    titles: ['- Wikipedia']\n", encoding="utf-8"
+    )
+    assert engine.load_site_map(config.data_dir).site_of("A - Wikipedia - Google Chrome") == "Wiki"
+    (config.data_dir / "sites.yaml").write_text("sites: [", encoding="utf-8")
+    sites = engine.load_site_map(config.data_dir)
+    assert sites.site_of("Home / X - Google Chrome") == "X"
+    assert "Site file ignored: sites.yaml: not yaml in line" in caplog.text
+
+
+def test_scheduler_runs_with_the_tracker(script, config, monkeypatch):
+    script(["chrome.exe"])
+    calls = []
+
+    class Scheduler:
+        def __init__(self, data_dir, interval_seconds):
+            calls.append(("new", data_dir, interval_seconds))
+
+        def start(self):
+            calls.append("start")
+
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr(engine, "EventImportScheduler", Scheduler)
+    assert engine.run_tracker(config) == 0
+    assert calls == [("new", config.data_dir, 15 * 60), "start", "stop"]

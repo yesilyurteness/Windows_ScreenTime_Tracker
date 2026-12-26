@@ -2,7 +2,8 @@
 
 import re
 import sqlite3
-from datetime import date, datetime, time, timedelta
+from html import escape
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -89,7 +90,7 @@ def test_day_with_data(recorded):
     assert "2h 20m" in page  # 90 + 45 + 0.4 + 5 minutes.
     for text in ("How the day went", "Active time by hour", "Categories that day"):
         assert text in page
-    assert "Visual Studio Code" in page and "Other apps (1)" in page
+    assert "Visual Studio Code" in page and "Other (1)" in page
     assert "Asleep or off 11:00–11:30" in page
     assert "Mon 5 Jan" in page
 
@@ -128,8 +129,8 @@ def menu(app):
 @pytest.mark.parametrize(
     ("language", "state", "last", "today", "active", "version"),
     [
-        ("en", "Tracking", "Last record", "Active today", "1h 30m", "v1.0 · local data"),
-        ("tr", "Takip ediliyor", "Son kayıt", "Bugün aktif", "1 sa 30 dk", "v1.0 · yerel veri"),
+        ("en", "Tracking", "Last record", "Active today", "1h 30m", "v1.1 · local data"),
+        ("tr", "Takip ediliyor", "Son kayıt", "Bugün aktif", "1 sa 30 dk", "v1.1 · yerel veri"),
     ],
 )
 def test_menu_with_a_running_tracker(recorded, language, state, last, today, active, version):
@@ -141,7 +142,7 @@ def test_menu_with_a_running_tracker(recorded, language, state, last, today, act
     assert state in text and "stt-dot" in text and "stt-warning" not in text
     assert f"{last} {clock}" in text
     assert today in text and f">{active}<" in text
-    assert 'class="stt-mini" aria-hidden="true"' in text and "stt-mark" not in text
+    assert "stt-mini" not in text and "stt-mark" not in text  # No strip in the menu.
 
 
 @pytest.mark.parametrize(
@@ -515,3 +516,162 @@ def test_pages_have_no_streamlit_icon():
     """Streamlit would download it from fonts.gstatic.com as the icon of the browser tab."""
     sources = [MAIN, *(MAIN.parent / "views").glob("*.py")]
     assert not any(":material/" in path.read_text(encoding="utf-8") for path in sources)
+
+
+# v1.1
+
+
+def add_site_day(config):
+    """Chrome on the past Monday: YouTube, ChatGPT and pages without a known site."""
+    engine = open_database(config.data_dir)
+    start = datetime.combine(PAST_DAY, time(14, 0)).astimezone()
+    with engine.begin() as connection:
+        for minutes, site in ((30, "YouTube"), (10, None), (20, "ChatGPT")):
+            end = start + timedelta(minutes=minutes)
+            repository.add_closed_interval(
+                connection, Interval("chrome.exe", "active", start, end, site=site)
+            )
+            start = end
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("language", "other", "note", "others", "social", "browser_category"),
+    [
+        ("en", "Other (1)", "Open it", "chrome.exe · other sites", "Social media", "Browser"),
+        (
+            "tr",
+            "Diğer (1)",
+            "Görmek için",
+            "chrome.exe · diğer siteler",
+            "Sosyal medya",
+            "Tarayıcı",
+        ),
+    ],
+)
+def test_sites_are_rows_of_their_own(
+    recorded, language, other, note, others, social, browser_category
+):
+    save_settings(recorded.data_dir, Settings(language, "light"))
+    add_site_day(recorded)
+    page = html(open_app(date=str(PAST_DAY)))
+    table = page[page.index('<div class="stt-apps" role="table">') :]
+    table = table[: table.index("</details>")]
+    # Only the last row opens; the browser row does not.
+    assert table.count('<details class="stt-more">') == 1
+    assert f'<summary class="stt-row"><span>{escape(other)}' in table
+    assert "&lt;b&gt;evil&lt;/b&gt;" in table  # The short app is listed, escaped.
+    assert note in page
+    rows = table.split('role="row"')
+    youtube = next(row for row in rows if "YouTube<small" in row)
+    assert '<small translate="no">Google Chrome</small>' in youtube and social in youtube
+    chrome = next(row for row in rows if f'<small translate="no">{others}</small>' in row)
+    assert "Google Chrome<small" in chrome and browser_category in chrome
+    # Only the time without a known site: 45 minutes of the fixture and 10 of this day.
+    assert ">55m<" in chrome or ">55 dk<" in chrome
+    # Rows are sorted by time.
+    assert table.index(others) < table.index("YouTube<small") < table.index("ChatGPT<small")
+    assert "<script" not in page
+
+
+def test_social_media_has_its_own_category(recorded):
+    add_site_day(recorded)
+    page = html(open_app(date=str(PAST_DAY)))
+    assert "Social media" in page and "var(--cat-social)" in page
+
+
+@pytest.mark.parametrize(
+    ("language", "locked", "title", "started"),
+    [
+        ("en", False, "Signed in", "Started"),
+        ("tr", False, "Oturum açık", "Başlangıç"),
+        ("en", True, "Locked", "Started"),
+        ("tr", True, "Oturum kilitli", "Başlangıç"),
+    ],
+)
+def test_menu_shows_only_the_session(recorded, language, locked, title, started):
+    save_settings(recorded.data_dir, Settings(language, "light"))
+    locale, now = Locale(language), datetime.now().astimezone()
+    boot, logon = now - timedelta(hours=3), now - timedelta(hours=2, minutes=58)
+    engine = open_database(recorded.data_dir)
+    with engine.begin() as connection:
+        repository.add_system_event(
+            connection, "os_start", boot, "eventlog", "Kernel-Boot 27: fast startup", "1"
+        )
+        repository.add_system_event(connection, "logon", logon, "eventlog", "Winlogon 7001", "2")
+        if locked:  # The newest interval is a locked one that is still open.
+            lock = now - timedelta(minutes=5)
+            repository.open_interval(connection, Interval(None, "locked", lock, now))
+    engine.dispose()
+    text = menu(open_app())
+    line = text[text.index('<div class="stt-state stt-session">') :]
+    line = line[: line.index("</div>")]
+    clock = f"{logon:%H:%M}"
+    duration = escape(locale.duration((now - logon).total_seconds()))
+    assert f"<strong>{escape(title)}</strong>" in line
+    assert f'<span class="stt-num">{escape(started)} {clock} · {duration}</span>' in line
+    assert text.count("stt-session") == 1
+    assert "Computer on" not in text and "Bilgisayar açık" not in text
+    assert locale.reason("fast startup") not in text
+    assert text.index("stt-session") < text.index("stt-today")
+    assert "stt-mini" not in text
+
+
+def test_menu_hides_unknown_session_lines(recorded):
+    text = menu(open_app())
+    assert "stt-session" not in text
+
+
+V2_SCHEMA = (Path(__file__).parent / "test_migrations.py").read_text(encoding="utf-8")
+V2_SCHEMA = V2_SCHEMA[V2_SCHEMA.index('V2_SCHEMA = """') + 15 :]
+V2_SCHEMA = V2_SCHEMA[: V2_SCHEMA.index('"""')]
+
+
+@pytest.mark.parametrize(
+    ("language", "title", "error"),
+    [
+        ("en", "Restart the tracker for the new version", "The database cannot be read"),
+        ("tr", "Yeni sürüm için tracker&#x27;ı yeniden başlat", "Veritabanı okunamıyor"),
+    ],
+)
+def test_older_database_is_read_with_a_banner(config, language, title, error):
+    config.data_dir.mkdir(parents=True)
+    save_settings(config.data_dir, Settings(language, "light"))
+    connection = sqlite3.connect(config.data_dir / DB_FILE_NAME)
+    connection.executescript(V2_SCHEMA)
+    start = datetime.combine(PAST_DAY, time(9, 0)).astimezone(timezone.utc)
+    stamp = lambda moment: moment.isoformat(timespec="microseconds")  # noqa: E731
+    connection.execute(
+        "INSERT INTO usage_intervals VALUES (1, 'chrome.exe', 'active', ?, ?, 3600, 'closed', ?)",
+        (stamp(start), stamp(start + timedelta(hours=1)), stamp(start)),
+    )
+    connection.commit()
+    connection.close()
+    text = html(open_app(date=str(PAST_DAY)))
+    assert title in text and error not in text
+    assert "1h 00m" in text or "1 sa 00 dk" in text
+    for render in (system_page, reports_page):
+        app = AppTest.from_function(render, default_timeout=30)
+        app.query_params["date"] = str(PAST_DAY)
+        text = html(check(app.run()))
+        assert title in text and error not in text
+    assert read_version(config) == 2  # The dashboard did not migrate it.
+
+
+def reports_page():
+    from app.dashboard.data import load_context
+    from app.dashboard.views import reports
+
+    reports.render(load_context(), opened=False)
+
+
+def read_version(config):
+    connection = sqlite3.connect(config.data_dir / DB_FILE_NAME)
+    try:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_current_database_has_no_banner(recorded):
+    assert "Restart the tracker" not in html(open_app(date=str(PAST_DAY)))

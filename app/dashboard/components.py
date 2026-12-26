@@ -29,11 +29,19 @@ def tracker_state(running: bool, last: str, locale: Locale) -> str:
     )
 
 
-def today(active: str, strip: str, locale: Locale) -> str:
-    """strip: HTML without a text of its own."""
+def menu_lines(lines: list[tuple[str, str]]) -> str:
+    """Lines below the state of the tracker, in its style: (title, detail)."""
+    return "".join(
+        f'<div class="stt-state stt-session"><strong>{escape(title)}</strong>'
+        f'<span class="stt-num">{escape(detail)}</span></div>'
+        for title, detail in lines
+    )
+
+
+def today(active: str, locale: Locale) -> str:
     return (
         f'<div class="stt-today"><span>{escape(locale.text("active_today"))}</span>'
-        f'<strong class="stt-num">{escape(active)}</strong>{strip}</div>'
+        f'<strong class="stt-num">{escape(active)}</strong></div>'
     )
 
 
@@ -106,46 +114,72 @@ def last_record(estimated: bool, locale: Locale) -> str:
     return f'<span class="stt-name">{icon(sign)}{escape(locale.text(key))}</span>'
 
 
+# (name, small text below it, category, seconds)
+Row = tuple[str, str, str, float]
+
+
 def app_table(
-    rows: list[tuple[str, str, str, float]],
+    rows: list[Row],
     system_seconds: float,
-    short_count: int,
-    short_seconds: float,
+    short_rows: list[Row],
     locale: Locale,
 ) -> str:
-    """rows: (process, display name, category, seconds).
+    """rows and short_rows: sites and applications, longest first.
 
-    System time and the applications below the limit follow in one row each, so that the
-    table adds up to the active time. The last row has no category: it is not "Other".
+    System time and everything below the limit follow in one row each, so that the table
+    adds up to the active time. The last row has no category: it is not "Other". It opens
+    with a native disclosure, which needs no script, and lists what it combines.
+
+    The table is one CSS grid with ARIA table roles: the rows inside the disclosure share
+    the columns of the others (subgrid), which a <table> cannot do across a <details>.
     """
-    body = [
-        _app_row(name, process, category, seconds, locale)
-        for process, name, category, seconds in rows
-    ]
+    body = [_app_row(*row, locale) for row in rows]
     if system_seconds:
         body.append(_app_row(locale.category(SYSTEM), "", SYSTEM, system_seconds, locale))
-    if short_count:
-        name = locale.text("other_apps", count=short_count)
-        body.append(_app_row(name, "", None, short_seconds, locale))
+    if short_rows:
+        name = locale.text("other_apps", count=len(short_rows))
+        seconds = sum(row[3] for row in short_rows)
+        inside = "".join(_app_row(*row, locale, sub=True) for row in short_rows)
+        body.append(
+            f'<details class="stt-more"><summary class="stt-row">'
+            f"<span>{escape(name)}</span>{_category(None, locale)}"
+            f'<span class="stt-value">{escape(locale.duration(seconds))}</span></summary>'
+            f"{inside}</details>"
+        )
     app, category, active = (
         escape(locale.text(f"column_{key}")) for key in ("app", "category", "active")
     )
     return (
-        f'<div class="stt-scroll"><table class="stt-table"><thead><tr><th scope="col">{app}</th>'
-        f'<th scope="col">{category}</th><th scope="col" class="stt-value">{active}</th></tr>'
-        f"</thead><tbody>{''.join(body)}</tbody></table></div>"
+        f'<div class="stt-scroll"><div class="stt-apps" role="table">'
+        f'<div class="stt-row stt-head" role="row"><span role="columnheader">{app}</span>'
+        f'<span role="columnheader">{category}</span>'
+        f'<span role="columnheader" class="stt-value">{active}</span></div>'
+        f"{''.join(body)}</div></div>"
     )
 
 
 def _app_row(
-    name: str, process: str, category: str | None, seconds: float, locale: Locale
+    name: str,
+    detail: str,
+    category: str | None,
+    seconds: float,
+    locale: Locale,
+    sub: bool = False,
 ) -> str:
-    detail = f'<small translate="no">{escape(process)}</small>' if process else ""
-    kind = "–"
-    if category:
-        text = escape(locale.category(category))
-        kind = f'<span class="stt-name">{category_chip(category)}{text}</span>'
+    kind = "stt-row stt-sub" if sub else "stt-row"
     return (
-        f'<tr><th scope="row">{escape(name)}{detail}</th><td>{kind}</td>'
-        f'<td class="stt-value">{escape(locale.duration(seconds))}</td></tr>'
+        f'<div class="{kind}" role="row"><span role="rowheader">{escape(name)}'
+        f'{_small(detail)}</span><span role="cell">{_category(category, locale)}</span>'
+        f'<span role="cell" class="stt-value">{escape(locale.duration(seconds))}</span></div>'
     )
+
+
+def _small(text: str) -> str:
+    return f'<small translate="no">{escape(text)}</small>' if text else ""
+
+
+def _category(category: str | None, locale: Locale) -> str:
+    if not category:
+        return "<span>–</span>"
+    text = escape(locale.category(category))
+    return f'<span class="stt-name">{category_chip(category)}{text}</span>'

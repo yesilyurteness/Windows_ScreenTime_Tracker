@@ -18,7 +18,16 @@ DEFAULTS = Path(__file__).resolve().parent.parent / "config" / "categories.yaml"
 
 
 def test_fixed_order():
-    assert CATEGORIES == ("Development", "Browser", "Chat and AI", "Media", "Other", "System")
+    assert CATEGORIES == (
+        "Development",
+        "Browser",
+        "AI",
+        "Meeting",
+        "Social media",
+        "Music",
+        "Other",
+        "System",
+    )
 
 
 def test_shipped_file_is_valid():
@@ -26,8 +35,8 @@ def test_shipped_file_is_valid():
     assert not problems
     assert mapping.category_of("Code.exe") == "Development"
     assert mapping.category_of("chrome.exe") == "Browser"
-    assert mapping.category_of("claude.exe") == "Chat and AI"
-    assert mapping.category_of("Spotify.exe") == "Media"
+    assert mapping.category_of("claude.exe") == "AI"
+    assert mapping.category_of("Spotify.exe") == "Music"
     assert mapping.name_of("code.EXE") == "Visual Studio Code"
 
 
@@ -50,11 +59,11 @@ def test_name_defaults_to_the_file_name_without_exe():
 def test_user_file_wins(tmp_path):
     user = tmp_path / "categories.yaml"
     user.write_text(
-        "categories:\n  Media: [CHROME.exe]\nnames:\n  chrome.exe: Films\n", encoding="utf-8"
+        "categories:\n  Meeting: [CHROME.exe]\nnames:\n  chrome.exe: Films\n", encoding="utf-8"
     )
     mapping, problems = load_categories(DEFAULTS, user)
     assert not problems
-    assert mapping.category_of("chrome.exe") == "Media"
+    assert mapping.category_of("chrome.exe") == "Meeting"
     assert mapping.name_of("chrome.exe") == "Films"
     assert mapping.category_of("Code.exe") == "Development"
 
@@ -80,14 +89,14 @@ def test_empty_user_file_is_fine(tmp_path, text):
             {"category": "Games", "allowed": ", ".join(CATEGORIES)},
         ),
         ("categories: [a.exe]", "no_entries", {"section": "categories"}),
-        ("categories: {Media: a.exe}", "not_a_list", {"category": "Media"}),
+        ("categories: {Meeting: a.exe}", "not_a_list", {"category": "Meeting"}),
         (
-            "categories: {Media: [12]}",
+            "categories: {Meeting: [12]}",
             "not_a_process_name",
-            {"value": 12, "category": "Media"},
+            {"value": 12, "category": "Meeting"},
         ),
         (
-            "categories: {Media: [a.exe], Browser: [A.EXE]}",
+            "categories: {Meeting: [a.exe], Browser: [A.EXE]}",
             "duplicate_process",
             {"process": "A.EXE"},
         ),
@@ -122,3 +131,70 @@ def test_missing_default_file_still_works(tmp_path):
 def test_faulty_value_raises():
     with pytest.raises(CategoryError):
         parse_categories("text")
+
+
+def test_ai_holds_only_claude_and_chatgpt_apps():
+    mapping, _ = load_categories(DEFAULTS, None)
+    assert {p for p, c in mapping.categories.items() if c == "AI"} == {"claude.exe", "chatgpt.exe"}
+
+
+@pytest.mark.parametrize(
+    ("process", "category"),
+    [
+        ("WhatsApp.Root.exe", "Social media"),
+        ("WhatsApp.exe", "Social media"),
+        ("Telegram.exe", "Social media"),
+        ("Discord.exe", "Social media"),
+        ("Spotify.exe", "Music"),
+        ("Slack.exe", "Meeting"),
+        ("ms-teams.exe", "Meeting"),  # New Teams.
+        ("Teams.exe", "Meeting"),  # Classic Teams.
+        ("Zoom.exe", "Meeting"),
+        # Media was removed in v1.1: its apps are Other.
+        ("vlc.exe", "Other"),
+        ("Microsoft.Media.Player.exe", "Other"),
+        ("Photos.exe", "Other"),
+        ("steam.exe", "Other"),
+    ],
+)
+def test_messaging_music_and_meeting_apps(process, category):
+    mapping, _ = load_categories(DEFAULTS, None)
+    assert mapping.category_of(process) == category
+
+
+def test_old_name_chat_and_ai_means_ai():
+    mapping = parse_categories({"categories": {"Chat and AI": ["Copilot.exe"], "AI": ["x.exe"]}})
+    assert mapping.category_of("copilot.exe") == "AI"
+    assert mapping.category_of("x.exe") == "AI"
+
+
+def test_old_name_in_user_file_gives_no_problem(tmp_path):
+    user = tmp_path / "categories.yaml"
+    user.write_text("categories:\n  Chat and AI:\n    - Copilot.exe\n", encoding="utf-8")
+    mapping, problems = load_categories(DEFAULTS, user)
+    assert problems == ()
+    assert mapping.category_of("Copilot.exe") == "AI"
+
+
+def test_past_days_use_the_current_mapping():
+    """Categories are not stored: an interval of v1.0 is shown with the new mapping."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.analytics.activity import period_usage
+    from app.tracker.intervals import Interval
+
+    mapping, _ = load_categories(DEFAULTS, None)
+    start = datetime(2025, 6, 1, 9, tzinfo=timezone.utc)
+    old = [Interval("WhatsApp.Root.exe", "active", start, start + timedelta(hours=1))]
+    usage = period_usage(old, start, start + timedelta(days=1), mapping.category_of)
+    assert usage.categories == {"Social media": 3600}
+
+
+def test_media_is_an_unknown_category(tmp_path):
+    """Media was removed in v1.1. A user file that still uses it is warned like any other."""
+    user = tmp_path / "categories.yaml"
+    user.write_text("categories:\n  Media:\n    - vlc.exe\n", encoding="utf-8")
+    mapping, problems = load_categories(DEFAULTS, user)
+    assert [problem.code for problem in problems] == ["unknown_category"]
+    assert problems[0].values["category"] == "Media"
+    assert mapping.category_of("vlc.exe") == "Other"
